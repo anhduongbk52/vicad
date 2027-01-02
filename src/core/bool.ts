@@ -6,6 +6,8 @@ import { flatten, inside, most, twins } from './hatch';
 import { buildRegions, loopsAt, pbox, regionAt } from './region';
 
 export const closedPoly = (v: Vtx[]): PolyS => ({ type: 'poly', closed: true, v });
+/** Các elip gốc mà vùng ghép từ những hình này cần nhớ. */
+export const regOf = (es: Shape[]): EllipseS[] => es.flatMap(e => (e.type === 'ellipse' && !e.lift?.s ? [{ type: 'ellipse' as const, c: e.c, mj: e.mj, ratio: e.ratio, a0: 0, a1: TAU }] : e.type === 'poly' ? e.reg ?? [] : []));
 export type BoolOp = 'or' | 'and' | 'not' | 'xor';
 const KEEP: Record<BoolOp, (a: boolean, b: boolean) => boolean> = { or: (a, b) => a || b, and: (a, b) => a && b, not: (a, b) => a && !b, xor: (a, b) => a !== b };
 /** Điểm chắc chắn nằm trong mặt f, bên trái một cạnh của nó. */
@@ -26,6 +28,20 @@ export function arced(e: Shape): Shape {
 /** Ngược lại với arced: tìm trong đa tuyến những dãy cung nhỏ vốn là elip và trả về các đoạn elip [vị trí đỉnh đầu, số đoạn, hình]. Cung tròn và đường cong khác để nguyên. */
 export function ellipsesIn(e: PolyS): [number, number, EllipseS][] {
   const v = e.v, N = v.length, n = e.closed ? N : N - 1, P = (i: number) => v[((i % N) + N) % N], out: [number, number, EllipseS][] = [], used = new Set<number>();
+  const par = (el: EllipseS, p: Pt) => { const q = sub(p, el.c), u = unit(el.mj); return Math.atan2(dot(q, perp(u)) / el.ratio, dot(q, u)); }, on = (el: EllipseS, p: Pt) => dist(p, ellAt(el, par(el, p))) < 2e-4 * len(el.mj);
+  const tiny = (i: number) => dist(P(i), P(i + 1)) < 1e-7; // mẩu thừa do làm tròn ở chỗ khép kín
+  for (const el of e.reg ?? []) {
+    const ok = Array.from({ length: n }, (_, i) => !used.has(i) && on(el, P(i)) && on(el, P(i + 1)) && (tiny(i) || (P(i).b !== 0 && on(el, primAt(bulgePrim(P(i), P(i + 1), P(i).b), 0.5)))));
+    const all = e.closed && ok.every(x => x);
+    for (let i = 0; i < n; i++) {
+      if (!ok[i] || used.has(i) || (!all && (i || e.closed) && ok[(i - 1 + n) % n] && !(i === 0 && !e.closed))) continue;
+      let m = 1; while (m < n && (e.closed || i + m < n) && ok[(i + m) % n]) m++;
+      const lead = Array.from({ length: m }, (_, k) => i + k).find(k => !tiny(k)); if (lead === undefined) continue;
+      for (let k = 0; k < m; k++) used.add((i + k) % n);
+      const a = norm(par(el, P(i))), b = norm(par(el, P(i + m))), g = P(lead).b > 0;
+      out.push([i, m, { type: 'ellipse', c: el.c, mj: el.mj, ratio: el.ratio, a0: all ? 0 : g ? a : b, a1: all ? TAU : g ? b : a }]);
+    }
+  }
   if (n < 8) return out;
   const bent = (i: number) => (e.closed || (i >= 0 && i < n)) && P(i).b !== 0 && !used.has(((i % N) + N) % N);
   // Các điểm cách đều theo tham số của elip thì hiệu bậc hai luôn tỉ lệ với khoảng cách tới tâm

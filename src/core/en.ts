@@ -608,6 +608,8 @@ export const EN: Record<string, string> = {
   "Chọn hình cần trừ đi, Enter để tiếp tục": "Select objects to subtract",
   "Cần ít nhất hai hình kín.": "At least two closed shapes are needed.",
   "Các hình không có phần chung.": "The shapes do not overlap.",
+  "Các hình không nằm trong cùng một mặt phẳng nên giữ nguyên.": "The shapes are not in the same plane, so they were left unchanged.",
+  "{0} hình nằm ở mặt phẳng khác nên giữ nguyên.": "{0} shape(s) in another plane were left unchanged.",
   "Kết quả rỗng, giữ nguyên các hình cũ.": "The result is empty, so the original shapes were kept.",
   "Đã ghép thành {0} hình{1}, diện tích = {2}.": "Combined into {0} shape(s){1}, area = {2}.",
   " và {0} lỗ": " and {0} hole(s)",

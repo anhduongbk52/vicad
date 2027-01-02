@@ -16,7 +16,8 @@ import { filled, flatten, inside } from './hatch';
 import { buildRegions, regionAt } from './region';
 import type { Cmd, Command, Runner } from './runner';
 
-import { type BoolOp, arced, closedPoly, combine } from './bool';
+import { type M3, type V3, axes, flatOf as planeOf, levelOf, withLift, xf3 } from './lift';
+import { type BoolOp, arced, closedPoly, combine, regOf } from './bool';
 export { type BoolOp, combine } from './bool';
 
 /** Các vòng kín của một đối tượng, null nếu đối tượng không kín. */
@@ -26,9 +27,23 @@ function loopsOf(e: Shape): Vtx[][] | null {
   e = arced(e); if (e.type === 'poly') return [e.v]; const r = buildRegions(edges(e)).find(l => l.area > 0);
   return r ? [r.v] : null;
 }
+/** Các hình nằm chung một mặt phẳng: n là pháp tuyến khi mặt phẳng nghiêng, z là cao độ dọc theo pháp tuyến. */
+interface Flat { n?: V3; z: number; es: Entity[] }
+/** Gom theo mặt phẳng, như AutoCAD: khác cao độ hay khác độ nghiêng thì không ghép với nhau. */
+function byPlane(es: Entity[]): Flat[] {
+  const r: Flat[] = [];
+  for (const e of es) {
+    const l = (e as Shape).lift, n = l?.s ? l.n : undefined, z = n ? l!.z ?? 0 : levelOf(e as Shape)!;
+    const on = r.find(g => { if (!g.n || !n) return !g.n && !n && Math.abs(g.z - z) < 1e-6; const k = g.n[0] * n[0] + g.n[1] * n[1] + g.n[2] * n[2] < 0 ? -1 : 1; return Math.hypot(g.n[0] - k * n[0], g.n[1] - k * n[1], g.n[2] - k * n[2]) < 1e-7 && Math.abs(g.z - k * z) < 1e-6; });
+    if (on) on.es.push(e); else r.push({ n, z, es: [e] });
+  }
+  return r;
+}
+/** Hình e đọc theo trục của mặt phẳng n. */
+const readIn = (e: Shape, n?: V3): Shape => { if (!n) return e; const l = e.lift!.n!; if (Math.hypot(l[0] - n[0], l[1] - n[1], l[2] - n[2]) < 1e-9) return planeOf(e); const f = axes(n); return xf3(e, [0, 1, 2].map(i => [f[0][i], f[1][i], f[2][i]]) as unknown as M3); };
 const boolCmd = (op: BoolOp) => function* (h: Runner): Cmd {
   const ask = function* (msg: string, not: Entity[] = []): G<Entity[]> {
-    const es = (yield* select(h, msg)).filter(e => !not.includes(e)), ok = es.filter(e => loopsOf(e as Shape));
+    const es = (yield* select(h, msg)).filter(e => !not.includes(e)), ok = es.filter(e => ((e as Shape).lift?.s || levelOf(e as Shape) !== null) && loopsOf(e as Shape));
     h.sel.clear();
     if (ok.length < es.length) h.log(tr`Bỏ qua ${es.length - ok.length} đối tượng không kín. Dùng J để nối trước.`, true);
     return ok;
@@ -37,13 +52,19 @@ const boolCmd = (op: BoolOp) => function* (h: Runner): Cmd {
   if (!a.length) return;
   const b = two ? yield* ask(tr('Chọn hình cần trừ đi, Enter để tiếp tục'), a) : [];
   if (two ? !b.length : a.length < 2) throw new O.OpError(tr('Cần ít nhất hai hình kín.'));
-  const ls = (es: Entity[]) => es.map(e => loopsOf(e as Shape)!), res = two ? combine(ls(a), ls(b), op) : op === 'or' ? combine(ls(a), [], op)
-    : ls(a).slice(1).reduce((r, l) => combine([r], [l], op), ls(a)[0]);
-  if (!res.length) throw new O.OpError(op === 'and' ? tr('Các hình không có phần chung.') : tr('Kết quả rỗng, giữ nguyên các hình cũ.'));
-  h.doc.remove([...a, ...b].map(e => e.id));
-  res.forEach(v => h.doc.add(closedPoly(v), strip(a[0])));
-  const S = res.map(v => ({ v, s: signed(v) })), holes = S.filter(x => x.s < 0).length;
-  h.log(tr`Đã ghép thành ${res.length - holes} hình${holes ? tr` và ${holes} lỗ` : ''}, diện tích = ${num(S.reduce((t, x) => t + x.s, 0))}.`);
+  const made: Vtx[][] = [], empty = op === 'and' ? tr('Các hình không có phần chung.') : tr('Kết quả rỗng, giữ nguyên các hình cũ.'); let apart = 0, none = 0;
+  for (const { n, z, es } of byPlane([...a, ...b])) {
+    const A = es.filter(e => a.includes(e)), B = es.filter(e => !a.includes(e)); if (two ? !A.length || !B.length : A.length < 2) { apart += es.length; continue; }
+    const at = new Map(es.map(e => [e, readIn(e as Shape, n)])), ls = (l: Entity[]) => l.map(e => loopsOf(at.get(e)!)!), res = two ? combine(ls(A), ls(B), op) : op === 'or' ? combine(ls(A), [], op)
+      : ls(A).slice(1).reduce((r, l) => combine([r], [l], op), ls(A)[0]);
+    if (!res.length) { none++; continue; }
+    const reg = regOf([...at.values()]); h.doc.remove(es.map(e => e.id)); made.push(...res);
+    for (const v of res) { const s = withLift({ ...closedPoly(v), reg } as Shape, { z }); h.doc.add(n ? xf3(s, axes(n)) : s, strip(A[0])); }
+  }
+  if (!made.length) throw new O.OpError(none ? empty : tr('Các hình không nằm trong cùng một mặt phẳng nên giữ nguyên.'));
+  if (none) h.log(empty); if (apart) h.log(tr`${apart} hình nằm ở mặt phẳng khác nên giữ nguyên.`);
+  const S = made.map(v => ({ v, s: signed(v) })), holes = S.filter(x => x.s < 0).length;
+  h.log(tr`Đã ghép thành ${made.length - holes} hình${holes ? tr` và ${holes} lỗ` : ''}, diện tích = ${num(S.reduce((t, x) => t + x.s, 0))}.`);
 };
 const signed = (v: Vtx[]) => { const f = flatten(v), s = f.reduce((t, p, i) => t + cross(p, f[(i + 1) % f.length]), 0); return Math.sign(s) * (area(closedPoly(v)) ?? 0); };
 

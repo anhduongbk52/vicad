@@ -7,6 +7,7 @@ import { Scr } from '../src/core/scr';
 import { readDxf, writeDxf } from '../src/core/dxf';
 import { type Entity, dimGeo, dimValue } from '../src/core/entities';
 import type { Pt } from '../src/core/geom';
+import { type V3, axes, withLift, xf3 } from '../src/core/lift';
 
 const play = (d: Doc, ...ls: string[]) => {
   const h = new Runner(d); h.register(COMMANDS); h.view.box = () => ({ x0: -60, y0: -60, x1: 160, y1: 120 });
@@ -65,5 +66,35 @@ describe('phân rã vùng có elip', () => {
     const d = run('ELLIPSE|C|50,50|80,60|12', 'REGION|ALL|', 'EXPLODE|ALL|'), e = all(d, 'ellipse'); expect(d.list()).toHaveLength(1); expect(e[0].a1 - e[0].a0).toBeCloseTo(2 * Math.PI, 6);
     expect(all(run('PLINE|0,0|A|10,5|20,0|30,5|40,0|50,5|60,0|70,5|80,0|', 'EXPLODE|ALL|'), 'ellipse')).toHaveLength(0);
     expect(all(run('CIRCLE|0,0|20', 'REGION|ALL|', 'EXPLODE|ALL|'), 'ellipse')).toHaveLength(0);
+  });
+  it('đoạn elip ngắn vẫn là cung elip, kể cả sau khi dời, xoay, lật vùng', () => {
+    const P = ['ELLIPSE|C|50.1385,30.0714|32.8972,50.0924|18.4952', 'ELLIPSE|C|44.419,36.2019|27.7745,63.1522|4.7514', 'PLINE|16.9539,44.061|12.8539,29.4723|18.831,8.5975|32.8054,9.5139|45.2587,16.9568|48.7828,33.3243|39.7725,44.2491|C', 'REGION|ALL|', 'UNION|ALL|'];
+    for (const x of [[], ['MOVE|ALL||0,0|7,3'], ['ROTATE|ALL||0,0|33'], ['MIRROR|ALL||0,0|10,3|Y'], ['SCALE|ALL||0,0|0.5']]) { const d = run(...P, ...x, 'EXPLODE|ALL|'); expect(all(d, 'arc'), x[0]).toHaveLength(0); expect(d.list(), x[0]).toHaveLength(8); }
+  });
+  it('vùng tròn phân rã thành đường tròn; đa tuyến hai cung thường vẫn là hai cung', () => {
+    const d = run('ELLIPSE|C|47.3861,36.0942|22.0329,8.3303|35.7182', 'CIRCLE|47.6803,26.9895|19.4002', 'REGION|ALL|', 'INTERSECT|ALL|', 'EXPLODE|ALL|'); expect(d.list()).toHaveLength(1); expect(last(d)).toMatchObject({ type: 'circle' }); expect(last(d).r).toBeCloseTo(19.4002, 6);
+    const r = new Doc(); r.add({ type: 'poly', closed: true, v: [{ x: 0, y: 0, b: 1 }, { x: 10, y: 0, b: 1 }] }); expect(all(play(r, 'EXPLODE|ALL|'), 'arc')).toHaveLength(2);
+    const e = run('ELLIPSE|C|56.2721,39.4353|45.5496,66.0814|24.2252', 'CIRCLE|54.9457,44.5182|8.262', 'REGION|ALL|', 'UNION|ALL|', 'EXPLODE|ALL|'); expect(e.list()).toHaveLength(1); expect(last(e).a1 - last(e).a0).toBeCloseTo(2 * Math.PI, 6);
+  });
+});
+
+describe('UNION, SUBTRACT, INTERSECT theo mặt phẳng', () => {
+  const C = ['CIRCLE|40,30|20', 'CIRCLE|55,30|20', 'CIRCLE|48,45|20'], z = (d: Doc) => d.list().map(e => (e as any).lift?.z ?? 0).sort();
+  it('giữ cao độ', () => { for (const op of ['UNION|ALL|', 'INTERSECT|ALL|', 'SUBTRACT|40,10||55,50|', 'XOR|ALL|']) { const d = run(...C.slice(0, 2), 'MOVE|ALL||0,0,0|0,0,7', 'REGION|ALL|', op); expect(new Set(z(d)), op).toEqual(new Set([7])); expect(new Set(z(readDxf(writeDxf(d)).doc))).toEqual(new Set([7])); } });
+  it('khác cao độ thì báo và giữ nguyên', () => {
+    for (const op of ['UNION|ALL|', 'INTERSECT|ALL|', 'SUBTRACT|40,10||55,50|']) { const d = run(...C.slice(0, 2), 'REGION|ALL|', 'MOVE|55,50||0,0,0|0,0,7'); expect(() => play(d, op)).toThrow(/cùng một mặt phẳng/); expect(z(d)).toEqual([0, 7]); }
+  });
+  it('chỉ ghép những hình cùng mặt phẳng, như AutoCAD', () => {
+    const d = run(...C, 'REGION|ALL|', 'MOVE|48,65||0,0,0|0,0,7', 'UNION|ALL|'); expect(z(d)).toEqual([0, 7]); play(d, 'EXPLODE|ALL|'); expect(all(d, 'arc')).toHaveLength(2); expect(last(d)).toBeTruthy(); expect(all(d, 'circle')[0].lift.z).toBe(7);
+    expect(z(run(...C, 'REGION|ALL|', 'MOVE|55,50||0,0,0|0,0,7', 'MOVE|48,65||0,0,0|0,0,7', 'UNION|ALL|'))).toEqual([0, 7]);
+  });
+  it('mặt phẳng nghiêng: ra đúng hình phẳng đem xoay, kể cả hai pháp tuyến ngược nhau', () => {
+    const n: V3 = [0, -0.5, Math.sqrt(0.75)], m: V3 = [-n[0], -n[1], -n[2]], circ = (x: number) => withLift({ type: 'circle', c: { x, y: 30 }, r: 20 } as any, { z: 4 }), A = xf3(circ(40), axes(n)), B = xf3(circ(55), axes(n));
+    const go = (...es: any[]) => { const d = new Doc(); es.forEach(e => d.add(e)); return play(d, 'UNION|ALL|'); }, one = go(A, B), e = last(one); expect(one.list()).toHaveLength(1); expect(e.lift.z).toBeCloseTo(4, 9); [0, 1, 2].forEach(i => expect(e.lift.n[i]).toBeCloseTo(n[i], 9));
+    const flat = last(run('CIRCLE|40,30|20', 'CIRCLE|55,30|20', 'UNION|ALL|')); expect(e.lift.s.v.length).toBe(flat.v.length); e.lift.s.v.forEach((p: Pt) => expect(Math.min(...flat.v.map((q: Pt) => Math.hypot(p.x - q.x, p.y - q.y)))).toBeLessThan(1e-6));
+    // Cùng hình B nhưng ghi theo pháp tuyến ngược lại: trục X và cao độ đổi dấu
+    const gx = axes(n), gm = axes(m), to = (p: Pt) => { const W = [0, 1, 2].map(i => gx[0][i] * p.x + gx[1][i] * p.y + n[i] * 4), dt = (a: V3) => a[0] * W[0] + a[1] * W[1] + a[2] * W[2]; return { x: dt(gm[0]), y: dt(gm[1]), z: dt(m) }; }, q = to({ x: 55, y: 30 });
+    const Bm = xf3(withLift({ type: 'circle', c: { x: q.x, y: q.y }, r: 20 } as any, { z: q.z }), gm), two = last(go(A, Bm)); expect(Bm.lift.n[2]).toBeLessThan(0); expect(two.lift.s.v).toHaveLength(flat.v.length); two.lift.s.v.forEach((p: Pt) => expect(Math.min(...flat.v.map((r: Pt) => Math.hypot(p.x - r.x, p.y - r.y)))).toBeLessThan(1e-6));
+    expect(() => go(A, circ(55))).toThrow(/cùng một mặt phẳng/);
   });
 });

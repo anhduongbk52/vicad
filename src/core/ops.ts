@@ -89,7 +89,8 @@ export function flatXf(e: Shape, m: Mat): Shape {
     case 'ellipse':
       return { ...e, ...conjugate(M(e.c), applyV(m, e.mj), applyV(m, mul(perp(e.mj), e.ratio)), e.a0, sweep(e.a0, e.a1)) };
     case 'poly': {
-      if (similar) return { ...e, v: e.v.map(p => ({ ...M(p), b: flip ? -p.b : p.b, ...scaleW(p, k) })) };
+      const reg = e.reg?.length ? { reg: e.reg.map(l => ({ ...(flatXf(l, m) as EllipseS), a0: 0, a1: TAU })) } : {};
+      if (similar) return { ...e, ...reg, v: e.v.map(p => ({ ...M(p), b: flip ? -p.b : p.b, ...scaleW(p, k) })) };
       const kw = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
       const v: Vtx[] = [];
       e.v.forEach((p, i) => {
@@ -441,6 +442,9 @@ export function join(es: Shape[]): { poly: PolyS; used: number[] } {
 export function explode(e: Shape, src?: (Entity | undefined)[]): Shape[] | null {
   if (e.lift?.s && e.type === 'poly') return explode(flatOf(e))!.map(x => xf3(x, axes(e.lift!.n!)));
   if (e.lift && e.type === 'poly') return explode(withLift(e, undefined))!.map((x, i) => (e.lift!.d3 ? withLift(x, { z: e.v[i].z, z1: e.v[(i + 1) % e.v.length].z }) : along(e, x)));
+  if (e.type === 'poly' && e.reg && e.closed) { // vùng tròn: trả lại đường tròn
+    const ps = prims(e), o = ps[0]; if (o?.k === 'a' && ps.every(p => p.k === 'a' && p.sw * o.sw > 0 && dist(p.c, o.c) < 1e-6 * o.r && Math.abs(p.r - o.r) < 1e-6 * o.r) && Math.abs(Math.abs(ps.reduce((t, p) => t + (p as ArcP).sw, 0)) - TAU) < 1e-6) return [{ type: 'circle', c: o.c, r: o.r }];
+  }
   const ells = e.type === 'poly' ? ellipsesIn(e) : [];
   if (e.type === 'poly' && ells.length) { const n = e.v.length, skip = new Set(ells.flatMap(([i, m]) => Array.from({ length: m }, (_, k) => (i + k) % n))); return [...explode({ ...e, v: e.v.map((p, i) => (skip.has(i) ? { ...p, b: 0 } : p)) })!.filter((_, i) => !skip.has(i)), ...ells.map(l => l[2])]; }
   if (e.type === 'poly') return e.v.slice(0, e.closed ? undefined : -1).map((p, i) => arcFromBulge(pt(p.x, p.y), pt(e.v[(i + 1) % e.v.length].x, e.v[(i + 1) % e.v.length].y), p.b));

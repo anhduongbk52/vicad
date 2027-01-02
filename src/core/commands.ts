@@ -7,7 +7,7 @@ import { DIMCMDS } from './dimcmd';
 import { offsets } from './offset';
 import { G, askDir, askNum, askOpt, askPt, askText, circle, clone, deg, erased, isPt, moved, num, others, rect, select, strip, swap, askAng, askDist, lenOr, askTurn, back, applied, DIMOPTS, DimOwn, dimOwn } from './ask';
 import { MORE, atLength, isPick, pickAs, pickOne, round, straight, tanTanRadius, tangentBulge } from './commands2';
-import { arced } from './bool';
+import { arced, regOf } from './bool';
 import { MEASURE, areaCmd, distCmd } from './measure';
 import { MORE3 } from './commands3';
 import { MORE4 } from './commands4';
@@ -1092,7 +1092,7 @@ function* cRegion(h: Runner): Cmd {
     const z = l.of.map(e => levelOf(e as Shape)); if (z.some(x => x === null || Math.abs(x - z[0]!) > 1e-6)) throw new O.OpError(tr('Các đường đã chọn không nằm trong cùng một mặt phẳng ngang.')); return { ...l, of: l.of as Entity[], put: s => withLift(s, { z: z[0]! }) }; });
   for (const e of es.filter(tilted)) { const f = { ...planeOf(e as Shape), id: e.id } as Entity, n = (e as Shape).lift!.n!; for (const l of loopsIn([f])) made.push({ v: l.v, of: [e], put: s => xf3(withLift(s, { z: (f as Shape).lift?.z }), axes(n)) }); }
   const ls = made; if (!ls.length) throw new O.OpError(tr('Các đường đã chọn không khép kín.')); const used = new Set(ls.flatMap(l => l.of).map(e => e.id)), from = es.find(e => used.has(e.id))!;
-  const ids = ls.map(l => h.doc.add(l.put({ type: 'poly', closed: true, v: l.v }), strip(l.of[0] ?? from))); h.doc.remove(used); h.sel = new Set(ids);
+  const ids = ls.map(l => h.doc.add(l.put({ type: 'poly', closed: true, v: l.v, reg: regOf(l.of) }), strip(l.of[0] ?? from))); h.doc.remove(used); h.sel = new Set(ids);
   h.log(tr`Đã tạo ${ids.length} vùng, là đa tuyến kín. Dùng UNION, SUBTRACT, INTERSECT để ghép.`);
 }
 const D = tr('Vẽ'), M = tr('Hiệu chỉnh'), K = tr('Kích thước'), T = tr('Công cụ');

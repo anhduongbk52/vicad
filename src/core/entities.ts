@@ -33,7 +33,8 @@ export interface LineS { type: 'line'; a: Pt; b: Pt }
 export interface CircleS { type: 'circle'; c: Pt; r: number }
 export interface ArcS { type: 'arc'; c: Pt; r: number; a0: number; a1: number }
 export interface EllipseS { type: 'ellipse'; c: Pt; mj: Pt; ratio: number; a0: number; a1: number }
-export interface PolyS { type: 'poly'; v: Vtx[]; closed: boolean }
+/** reg: đa tuyến là vùng (REGION), kèm các elip gốc để phân rã trả lại đúng. Chỉ dùng khi điểm thật còn nằm trên elip, nên sửa đỉnh không cần xóa. */
+export interface PolyS { type: 'poly'; v: Vtx[]; closed: boolean; reg?: EllipseS[] }
 /** Đường dựng hình dài vô hạn qua p theo hướng đơn vị u; ray: chỉ có một phía. */
 export interface XlineS { type: 'xline'; p: Pt; u: Pt; ray: boolean }
 export interface PointS { type: 'point'; p: Pt }
