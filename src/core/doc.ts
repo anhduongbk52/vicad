@@ -512,7 +512,7 @@ export class Doc {
       if (lw !== undefined) props.lw = lw;
       if (lts !== undefined && lts !== 1) props.lts = lts;
       if (p?.tra !== undefined) props.tra = p.tra;
-      if (p?.xd) props.xd = p.xd;
+      if (p?.xd && !(s as Partial<Props>).xd) props.xd = p.xd; // hình vừa biến đổi mang sẵn dữ liệu đã đổi theo
       if (p?.inv) props.inv = true;
       const e = { ...this.lens(s), ...props, id } as Entity, k = this.space;
       if (k) e.sp = k; else if ('sp' in e) delete e.sp;
@@ -533,7 +533,7 @@ export class Doc {
     if (o.lw !== undefined) e.lw = o.lw; else delete e.lw;
     if (o.lts !== undefined) e.lts = o.lts; else delete e.lts;
     if (o.tra !== undefined) e.tra = o.tra; else delete e.tra;
-    if (o.xd) e.xd = o.xd; else delete e.xd;
+    if (!o.xd) delete e.xd; else e.xd ??= o.xd; // như trên: xem xdata.ts
     if (o.inv) e.inv = true; else delete e.inv;
     this.run(() => this.put(id, e));
   }

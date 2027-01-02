@@ -107,6 +107,8 @@ export class Runner {
   snapOnce: SnapMode | 'none' | null = null;
   /** Hình kết quả đo, chỉ hiện trong lúc lệnh còn chạy; px là số đơn vị bản vẽ của một pixel. */
   show: ((px: number) => Shape[]) | null = null;
+  /** Đang bật chế độ vuông góc (F8). */
+  ortho: () => boolean = () => false;
   view: ViewApi = { extents() {}, window() {}, previous() {}, pan() {}, box: () => ({ x0: 0, y0: 0, x1: 100, y1: 100 }) };
   commands = new Map<string, Command>();
   /** Giá trị nhớ giữa các lần chạy lệnh. */

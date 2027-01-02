@@ -5,7 +5,7 @@ import { alike, axes, flatOf as planeOf, levelOf, withLift, xf3 } from './lift';
 import { tr } from './lang';
 import { DIMCMDS } from './dimcmd';
 import { offsets } from './offset';
-import { G, askDir, askNum, askOpt, askPt, askText, circle, clone, deg, erased, isPt, moved, num, others, rect, select, strip, swap, askAng, askDist, lenOr, askTurn, back, applied } from './ask';
+import { G, askDir, askNum, askOpt, askPt, askText, circle, clone, deg, erased, isPt, moved, num, others, rect, select, strip, swap, askAng, askDist, lenOr, askTurn, back, applied, DIMOPTS, DimOwn, dimOwn } from './ask';
 import { MORE, atLength, isPick, pickAs, pickOne, round, straight, tanTanRadius, tangentBulge } from './commands2';
 import { arced } from './bool';
 import { MEASURE, areaCmd, distCmd } from './measure';
@@ -16,7 +16,7 @@ import { LEADERS } from './commands6';
 import { LAYOUTS } from './commands7';
 import { MORE8 } from './commands8';
 import { MORE9 } from './commands9';
-import { CMDLINE } from './cmdline';
+import { CMDLINE, askFrame } from './cmdline';
 import { MORE10 } from './commands10';
 import { XCLIP } from './xclip';
 import { SETUP } from './setup';
@@ -957,34 +957,44 @@ export function* insertCmd(h: Runner, name?: string, o?: InsertFrom): Cmd {
 }
 function* cAttdef(h: Runner): Cmd {
   const text = function* (msg: string, def?: string): G<string> { const a = yield { kind: 'text', msg, def, free: def !== undefined }; return a && 'text' in a ? a.text.trim() : ''; };
-  const m = h.mem.att, MODES: Record<string, string> = { I: tr('Ẩn'), C: tr('Cố định'), V: tr('Kiểm lại'), P: tr('Đặt sẵn'), L: tr('Khóa vị trí'), M: tr('Nhiều dòng') }, bit: Record<string, number> = { C: 2, V: 4, P: 8 };
+  const m = h.mem.att, MODES: Record<string, string> = { I: tr('Ẩn'), C: tr('Cố định'), V: tr('Kiểm lại'), P: tr('Đặt sẵn'), L: tr('Khóa vị trí'), M: tr('Nhiều dòng') }, bit: Record<string, number> = { C: 2, V: 4, P: 8 }; let long = false; // như AutoCAD: nhiều dòng chỉ dùng cho lần này
   for (;;) {
-    const on = Object.keys(MODES).filter(k => (k === 'I' ? m.hid : k === 'L' ? m.fix : k === 'M' ? m.long : m.md & bit[k])).map(k => MODES[k]);
+    const on = Object.keys(MODES).filter(k => (k === 'I' ? m.hid : k === 'L' ? m.fix : k === 'M' ? long : m.md & bit[k])).map(k => MODES[k]);
     const k = yield* askOpt(tr`Chế độ đang bật: ${on.join(', ') || tr('không có')}. Chọn để bật hoặc tắt, Enter để tiếp tục`, MODES, ''); if (!k) break;
-    if (k === 'I') m.hid = !m.hid; else if (k === 'L') m.fix = !m.fix; else if (k === 'M') m.long = !m.long; else m.md ^= bit[k];
+    if (k === 'I') m.hid = !m.hid; else if (k === 'L') m.fix = !m.fix; else if (k === 'M') long = !long; else m.md ^= bit[k];
   }
   const tag = (yield* text(tr('Mã thuộc tính, không dấu cách (ví dụ TEN_BAN_VE)'))).toUpperCase();
   if (!tag) return;
   if (/\s/.test(tag)) throw new O.OpError(tr('Mã thuộc tính không được có dấu cách.'));
-  const fixedVal = !!(m.md & 2), prompt = fixedVal ? undefined : (yield* text(tr('Câu hỏi khi chèn khối'), tag)) || tag, s = yield* text(fixedVal ? tr('Giá trị cố định') : tr('Giá trị mặc định'), '');
-  let p: Pt | null = null, span: { p: Pt; rot: number; h: number; fit: <T extends TextS>(t: T) => T } | null = null, just = m.long ? 'TL' : 'L';
+  const fixedVal = !!(m.md & 2), prompt = fixedVal ? undefined : (yield* text(tr('Câu hỏi khi chèn khối'), tag)) || tag; let s = yield* text(fixedVal ? tr('Giá trị cố định') : tr('Giá trị mặc định'), '');
+  if (long && s) for (let l; (l = yield* text(tr('Dòng chữ tiếp theo, để trống để kết thúc'), '')); ) s += '\n' + l;
+  const own = { tag, ...(prompt !== undefined && { prompt }), ...(m.hid && { hid: true as const }), ...(m.md && { md: m.md }), ...(m.fix && { fix: true as const }) }, done = () => h.log(tr`Đã đặt thuộc tính ${tag}. Chọn nó cùng các nét khi tạo khối (B).`);
+  if (long) { const f = yield* askFrame(h, tr('Góc thứ nhất của khung chữ')); if (f) { h.doc.add({ ...f.t, mt: true, s: f.flow(symbols(s.replace(/\\P/g, '\n'))), ...own }); done(); } return; }
+  let p: Pt | null = null, span: { p: Pt; rot: number; h: number; fit: <T extends TextS>(t: T) => T } | null = null, just = h.mem.just;
   while (!p) {
-    const a = yield* askPt(tr`Vị trí chữ (căn ${JUST[just][0]}, kiểu ${h.doc.textStyle.name})`, { opts: { J: tr('Căn lề'), S: tr('Kiểu chữ') } }); if (!a) return; if (isPt(a)) { p = a; break; } if (!('opt' in a)) continue;
+    const a = yield* askPt(tr`Vị trí chữ (căn ${JUST[just][0]}, kiểu ${h.doc.textStyle.name})`, { opts: { J: tr('Căn lề'), S: tr('Kiểu chữ') } });
+    if (!a) { // như AutoCAD: Enter là đặt ngay dưới thuộc tính vừa có, cùng cách căn, cỡ và góc
+      const o = h.doc.list().filter((e): e is Entity & TextS => e.type === 'text' && !!e.tag).pop(); if (!o) throw new O.OpError(tr('Chưa có thuộc tính nào để đặt tiếp bên dưới.'));
+      const { mt, fld, lb, prompt: q, hid, md, fix, ...g } = o as TextS & { lb?: unknown }, { id, layer, color, ltype, lts, lw, ...t } = g as typeof g & Partial<Entity> & { id?: number; layer?: string }, b = textBox({ ...o, s: o.tag! });
+      const z: TextS = { ...(t as TextS), s: tag, p: add(o.p, polar(pt(0, 0), lineStep(h.doc.textStyle) * o.h, o.rot - Math.PI / 2)), ...own };
+      h.doc.add({ ...((o.wf ?? 1) !== (styled(h.doc.textStyle).wf ?? 1) ? spread(z, b.x1 - b.x0, true) : z), ...coded(s) }); done(); return;
+    }
+    if (isPt(a)) { p = a; break; } if (!('opt' in a)) continue;
     if (a.opt === 'S') { const n = yield* askText(tr('Tên kiểu chữ'), h.doc.textStyle.name), t = h.doc.styles.find(t => t.name.toLowerCase() === n?.toLowerCase()); if (t) h.doc.textStyle = t; else h.log(tr('Không có kiểu chữ này. Dùng ST để tạo.'), true); continue; }
-    const j = yield* askOpt(tr('Căn theo'), { ...Object.fromEntries(Object.entries(JUST).map(([k, v]) => [k, v[0]])), ...(!m.long && SPAN) }, just); if (!(j in SPAN)) { just = j; continue; }
+    const j = yield* askOpt(tr('Căn theo'), { ...Object.fromEntries(Object.entries(JUST).map(([k, v]) => [k, v[0]])), ...SPAN }, just); if (!(j in SPAN)) { just = h.mem.just = j; continue; }
     span = yield* askSpan(h, j === 'F'); if (!span) return; p = span.p;
   }
   let height = span?.h, rot = span?.rot;
   if (!height) { const fixed = h.doc.textStyle.h; height = fixed || (yield* askDist(h, tr('Chiều cao chữ'), h.mem.textH, v => v > 0)) || 0; if (!height) return; if (!fixed) h.mem.textH = height; }
   rot ??= norm(((yield* askTurn(h, tr('Góc xoay (độ)'), p, h.mem.textRot)) ?? 0) * deg + h.ucs.a);
-  const t: TextS = { type: 'text', p, h: height, rot, ...styled(h.doc.textStyle), ...(m.long ? { mt: true as const, s: symbols(s.replace(/\\P/g, '\n')) } : coded(s)), ha: JUST[just][1], va: JUST[just][2], tag, ...(prompt !== undefined && { prompt }), ...(m.hid && { hid: true as const }), ...(m.md && { md: m.md }), ...(m.fix && { fix: true as const }) };
+  const t: TextS = { type: 'text', p, h: height, rot, ...styled(h.doc.textStyle), ...coded(s), ha: JUST[just][1], va: JUST[just][2], ...own };
   h.doc.add(span ? { ...span.fit<TextS>({ ...t, s: tag }), s: t.s } : t); // như AutoCAD: co theo mã thuộc tính, là chữ hiện ra
-  h.log(tr`Đã đặt thuộc tính ${tag}. Chọn nó cùng các nét khi tạo khối (B).`);
+  done();
 }
+/** Khoảng cách hai dòng chữ của AutoCAD tính theo chiều cao chữ: font .shx là 5/3, font TrueType nhỏ hơn một chút. */
+const lineStep = (s: { font: string }) => (/\.(ttf|ttc|otf)$/i.test(s.font) ? 1.607 : 5 / 3);
 
 const dim = (h: Runner, kind: DimS['kind'], p1: Pt, p2: Pt, p3: Pt, rot = 0): DimS => ({ type: 'dim', kind, p1, p2, p3, rot, ...flatOf(h.ucs), ...h.doc.dimProps(kind) });
-/** Chữ thay cho số đo; <> là chỗ đặt số đo, để trống là chữ mặc định. */
-export function* dimText(old?: string): G<string | undefined> { const a = yield { kind: 'text', free: true, msg: tr('Chữ kích thước (<> là giá trị đo)'), def: old ?? '<>' }; const s = a && 'text' in a ? a.text.trim() : ''; return !s || s === '<>' ? undefined : s; }
 const dimLinear = (kind: 'linear' | 'aligned') => function* (h: Runner): Cmd {
   let a = yield* askPt(tr('Gốc đường gióng thứ nhất, Enter để chọn đối tượng')), b: Awaited<typeof a> = null;
   if (!a) {
@@ -999,20 +1009,20 @@ const dimLinear = (kind: 'linear' | 'aligned') => function* (h: Runner): Cmd {
   if (!b) b = yield* askPt(tr('Gốc đường gióng thứ hai'), { base: p, preview: q => [line(p, q)] });
   if (!isPt(b) || same(p, b)) return;
   const r = b;
-  const U = h.ucs.a, P = h.flat(p), R = h.flat(r); let text: string | undefined, dir: number | null = null, turn = 0;
+  const U = h.ucs.a, P = h.flat(p), R = h.flat(r); let own: DimOwn = {}, dir: number | null = null, turn = 0;
   // Kéo lên/xuống cho kích thước ngang, kéo sang bên cho kích thước đứng
   const mk = (q: Pt): DimS => {
     const f = (p: Pt) => turned(p, -turn), A = f(P), B = f(R), m = mid(A, B), Q = f(h.flat(q)), dx = Math.abs(A.x - B.x), dy = Math.abs(A.y - B.y), ox = Math.abs(Q.x - m.x) - dx / 2, oy = Math.abs(Q.y - m.y) - dy / 2;
     // Ngoài cả hai dải hoặc đúng mép dải đứng thì đo ngang, như AutoCAD; phương nào dài 0 thì lấy phương kia
     const e = 1e-9 * (1 + Math.abs(m.x) + Math.abs(m.y)), up = dx < 1e-9 || (dy >= 1e-9 && oy < -e && (ox >= -e || (!h.scripted && ox > oy)));
-    return { ...dim(h, kind, p, r, q, dir ?? (kind === 'linear' ? U + turn + (up ? Math.PI / 2 : 0) : 0)), ...(text && { text }) };
+    return { ...dim(h, kind, p, r, q, dir ?? (kind === 'linear' ? U + turn + (up ? Math.PI / 2 : 0) : 0)), ...own };
   };
   for (;;) {
-    const c = yield* askPt(tr('Vị trí đường kích thước'), { noSnap: true, opts: { T: tr('Chữ'), ...(kind === 'linear' && { H: tr('Ngang'), V: tr('Đứng'), R: tr('Xoay') }) }, preview: q => [mk(q)] });
+    const c = yield* askPt(tr('Vị trí đường kích thước'), { noSnap: true, opts: { ...DIMOPTS, ...(kind === 'linear' && { H: tr('Ngang'), V: tr('Đứng'), R: tr('Xoay') }) }, preview: q => [mk(q)] });
     if (!c) return;
     if (isPt(c)) { const d = mk(c); if (dimValue(d) < 1e-9) { h.log(tr('Kích thước theo phương này bằng 0.'), true); if (dir === null && !turn) return; dir = null; turn = 0; continue; } addDim(h.doc, d); return; }
     if (!('opt' in c)) continue;
-    if (c.opt === 'T') text = yield* dimText(text);
+    if (c.opt in DIMOPTS) own = yield* dimOwn(h, c.opt, own);
     else if (c.opt === 'H') dir = U;
     else if (c.opt === 'V') dir = U + Math.PI / 2;
     else { const g = yield* askAng(h, tr('Góc của đường kích thước (độ)'), num(ang(sub(R, P)) / deg) === '0' ? 0 : Number(num(ang(sub(R, P)) / deg))); if (g !== null) { dir = null; turn = g * deg; } } // như AutoCAD: chỉ xoay hệ trục, chỗ đặt vẫn chọn đo ngang hay đứng
@@ -1023,13 +1033,13 @@ const dimRound = (kind: 'radius' | 'diameter') => function* (h: Runner): Cmd {
   if (!isPick(s)) return;
   const { c, r } = s.v;
   const mk = (q: Pt) => { const u = same(q, c) ? pt(1, 0) : unit(sub(q, c)); return dim(h, kind, kind === 'radius' ? c : sub(c, mul(u, r)), add(c, mul(u, r)), q); };
-  let text: string | undefined;
-  const full = (q: Pt): DimS => ({ ...mk(q), ...(text && { text }) });
+  let own: DimOwn = {};
+  const full = (q: Pt): DimS => ({ ...mk(q), ...own });
   for (;;) {
-    const q = yield* askPt(tr('Vị trí chữ kích thước'), { noSnap: true, opts: { T: tr('Chữ') }, preview: q => [full(q)] });
+    const q = yield* askPt(tr('Vị trí chữ kích thước'), { noSnap: true, opts: DIMOPTS, preview: q => [full(q)] });
     if (!q) return;
     if (isPt(q)) { addDim(h.doc, full(q)); return; }
-    text = yield* dimText(text);
+    if ('opt' in q) own = yield* dimOwn(h, q.opt, own);
   }
 };
 function* cLtscale(h: Runner): Cmd { const v = yield* askNum(tr('Tỷ lệ kiểu nét'), h.doc.ltscale, v => v > 0); if (v) h.doc.setLtscale(v); }

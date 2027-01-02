@@ -119,3 +119,12 @@ export function nested(h: Runner, e: Entity, q: Pt): Entity {
   if (!best) return e;
   return h.doc.fixed(best);
 }
+/** Chữ thay cho số đo; <> là chỗ đặt số đo, để trống là chữ mặc định. */
+export function* dimText(old?: string): G<string | undefined> { const a = yield { kind: 'text', free: true, msg: tr('Chữ kích thước (<> là giá trị đo)'), def: old ?? '<>' }; const s = a && 'text' in a ? a.text.trim() : ''; return !s || s === '<>' ? undefined : s; }
+/** Chữ và góc chữ hỏi ngay lúc đặt kích thước, như AutoCAD. Góc 0 là hướng mặc định. */
+export type DimOwn = { text?: string; ta?: number };
+export const DIMOPTS: Record<string, string> = { M: tr('Chữ nhiều dòng'), T: tr('Chữ'), A: tr('Góc chữ') };
+export function* dimOwn(h: Runner, o: string, d: DimOwn): G<DimOwn> {
+  if (o !== 'A') { const { text: was, ...g } = d, text = yield* dimText(was); return text === undefined ? g : { ...g, text }; }
+  const { ta, ...g } = d, v = yield* askAng(h, tr('Góc chữ (độ)'), 0); return v ? { ...g, ta: norm(v * deg + h.ucs.a) } : g;
+}

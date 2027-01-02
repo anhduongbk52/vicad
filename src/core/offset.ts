@@ -132,7 +132,7 @@ function curveOffsets(e: Shape, d: number): Shape[] {
     // Khúc cong mới bắt đầu ở mỗi chỗ gãy, nơi hai nhánh của đường thô cắt nhau
     const l = r.ids, brk = l.map((x, i) => i && x.id !== (l[i - 1].id + 1) % raw.length ? i : -1).filter(i => i > 0), wrap = r.closed && (l[0].id !== (l[l.length - 1].id + 1) % raw.length);
     let parts = [0, ...brk].map((s, i, a) => l.slice(s, a[i + 1] ?? l.length)); if (r.closed && !wrap && parts.length > 1) parts = [[...parts.pop()!, ...parts[0]], ...parts.slice(1)];
-    for (const q of parts) { const v = [q[0].a, ...q.map(x => x.b)]; if (v.length < 4) continue; const k = Math.max(1, Math.floor(v.length / 60)), w = v.filter((_, i) => i === v.length - 1 || (i % k === 0 && v.length - 1 - i >= k)), s = fitSpline(w, false); if (s) { const { fit, ...g } = s; out.push(g); } }
+    for (const q of parts) { const v = [q[0].a, ...q.map(x => x.b)]; if (v.length < 4) continue; const k = Math.max(1, Math.floor(v.length / 60)), w = v.filter((_, i) => i === v.length - 1 || (i % k === 0 && v.length - 1 - i >= k)), s = fitSpline(w, false); if (s) { const { fit, tan, ...g } = s; out.push(g); } }
   }
   const size = out.map(s => curveLen(s) ?? 0), most = Math.max(...size); if (out.length > 1) return out.filter((_, i) => size[i] > most * 1e-3); // bỏ mẩu vụn ở chỗ hai nhánh cắt nhau
   if (!out.length) throw new OpError(tr('Khoảng cách lớn hơn bán kính cong của hình.'));

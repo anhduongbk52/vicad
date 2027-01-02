@@ -1,8 +1,9 @@
 /** Đường cong B-spline: nội suy qua điểm, dựng từ điểm điều khiển, tách thành các đoạn Bezier. */
 import { BezP, Pt, add, bezCut, dist, mul, primAt, same, sub } from './geom';
 
-/** c: điểm điều khiển, w: trọng số, fit: các điểm đường cong đi qua (khi vẽ bằng cách này). */
-export interface SplineS { type: 'spline'; deg: number; knots: number[]; c: Pt[]; w?: number[]; fit?: Pt[]; closed: boolean }
+/** c: điểm điều khiển, w: trọng số, fit: các điểm đường cong đi qua (khi vẽ bằng cách này), tan: đạo hàm đặt riêng ở hai đầu, chỉ có nghĩa cùng fit. */
+export type Tan = [Pt | null, Pt | null];
+export interface SplineS { type: 'spline'; deg: number; knots: number[]; c: Pt[]; w?: number[]; fit?: Pt[]; tan?: Tan; closed: boolean }
 
 const cache = new WeakMap<SplineS, BezP[]>();
 /** Tách chính xác thành Bezier bằng dạng cực (blossom) trên từng khoảng nút. */
@@ -30,10 +31,10 @@ export function bezOf(e: SplineS): BezP[] {
 }
 
 /** Hoàn chỉnh spline: tự xác định kín hay hở theo hai đầu. Null nếu dữ liệu không hợp lệ. */
-export function mkSpline(deg: number, knots: number[], c: Pt[], w?: number[], fit?: Pt[]): SplineS | null {
+export function mkSpline(deg: number, knots: number[], c: Pt[], w?: number[], fit?: Pt[], tan?: Tan): SplineS | null {
   if (deg < 1 || deg > 25 || c.length <= deg || knots.length !== c.length + deg + 1 || knots.some((k, i) => i && k < knots[i - 1]) || (w && (w.length !== c.length || w.some(x => !(x > 0))))) return null;
   if (w && w.every(x => Math.abs(x - w![0]) < 1e-12)) w = undefined;
-  const e: SplineS = { type: 'spline', deg, knots, c, closed: false, ...(w && { w }), ...(fit && { fit }) }, b = bezOf(e);
+  const e: SplineS = { type: 'spline', deg, knots, c, closed: false, ...(w && { w }), ...(fit && { fit }), ...(fit && (tan?.[0] || tan?.[1]) && { tan }) }, b = bezOf(e);
   if (!b.length) return null;
   const out = { ...e, closed: c.length > 2 && same(primAt(b[0], 0), primAt(b[b.length - 1], 1)) && (b.length > 1 || deg > 2) };
   cache.set(out, b);
@@ -51,7 +52,7 @@ export function joinBez(bs: BezP[]): SplineS {
   return mkSpline(p, knots, c, rat ? w : undefined)!;
 }
 /** Spline 3D nhìn từ cạnh: y là cao độ. Cùng nút và trọng số nên cắt, nối, tính điểm đều song song với hình chiếu bằng. */
-export const zSide = (e: SplineS, zs: readonly number[]): SplineS => { const { fit, ...r } = e; return { ...r, c: e.c.map((p, i) => ({ x: p.x, y: zs[i] })) }; };
+export const zSide = (e: SplineS, zs: readonly number[]): SplineS => { const { fit, tan, ...r } = e; return { ...r, c: e.c.map((p, i) => ({ x: p.x, y: zs[i] })) }; };
 /** Phần giữa hai tham số (chỉ số đoạn + vị trí trong đoạn), u1 có thể vượt số đoạn khi kín. */
 export function cutSpline(e: SplineS, u0: number, u1: number): SplineS {
   const bs = bezOf(e), n = bs.length, out: BezP[] = [];
@@ -72,7 +73,7 @@ function thomas(a: number[], b: number[], c: number[], d: Pt[]): Pt[] {
  * Spline bậc 3 trơn đến đạo hàm bậc hai, đi qua các điểm, tham số theo chiều dài dây cung.
  * tan: tiếp tuyến đơn vị ở hai đầu; bỏ trống thì hai đầu tự do.
  */
-export function fitSpline(ps: Pt[], closed = false, tan?: [Pt | null, Pt | null]): SplineS | null {
+export function fitSpline(ps: Pt[], closed = false, tan?: Tan): SplineS | null {
   let P = ps.filter((p, i) => !i || !same(p, ps[i - 1], 1e-9));
   if (P.length > 2 && same(P[0], P[P.length - 1], 1e-9)) { P = P.slice(0, -1); closed = true; }
   if (P.length < 2) return null;
@@ -103,7 +104,7 @@ export function fitSpline(ps: Pt[], closed = false, tan?: [Pt | null, Pt | null]
     const p1 = sub(s[i], mul(add(mul(M[i], 2), M[i + 1]), h[i] / 6)), p2 = mul(M[i], 0.5), p3 = mul(sub(M[i + 1], M[i]), 1 / (6 * h[i]));
     c.push(add(add(P[i], mul(p1, (x + y + z) / 3)), add(mul(p2, (x * y + y * z + z * x) / 3), mul(p3, x * y * z))));
   }
-  return mkSpline(3, U, c, undefined, fit);
+  return mkSpline(3, U, c, undefined, fit, closed ? undefined : tan);
 }
 /** Spline từ điểm điều khiển: bậc 3, hoặc thấp hơn khi ít điểm. */
 export function cvSpline(ps: Pt[], closed = false): SplineS | null {
@@ -115,7 +116,7 @@ export function cvSpline(ps: Pt[], closed = false): SplineS | null {
 }
 /** Kéo một điểm nắm. Điểm điều khiển trùng nhau của spline kín đi cùng nhau. */
 export function movePoint(e: SplineS, i: number, to: Pt): SplineS {
-  if (e.fit) return fitSpline(e.fit.map((p, k) => (k === i ? to : p)), e.closed) ?? e;
+  if (e.fit) return fitSpline(e.fit.map((p, k) => (k === i ? to : p)), e.closed, e.tan) ?? e;
   const old = e.c[i];
   return mkSpline(e.deg, e.knots, e.c.map((p, k) => (k === i || (e.closed && same(p, old, 1e-9)) ? to : p)), e.w) ?? e;
 }

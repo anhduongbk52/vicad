@@ -4,7 +4,7 @@ import { Entity, HatchS, InsertS, PolyS, hitDist, textCorners } from '../src/cor
 import { writeDxf } from '../src/core/dxf';
 import { Doc } from '../src/core/doc';
 import { pt } from '../src/core/geom';
-import { explode, grips, moveGrip, rotation, stretch, transform } from '../src/core/ops';
+import { explode, grips, moveGrip, rotation, scaling, stretch, transform } from '../src/core/ops';
 import { LeadS, addTip, dropTip, landEnd, leadParts, mkLead, retext, sizeLead } from '../src/core/leader';
 import { Runner } from '../src/core/runner';
 import { COMMANDS } from '../src/core/commands';
@@ -60,4 +60,8 @@ it('lệnh LE, MLD, MLE, MLA, ED, FIND', () => {
 it('ACAD_TABLE thành khối đặt đúng chỗ', () => {
   const e = readDxf(dxf('0,ACAD_TABLE,8,0,2,*T1,10,100,20,50,11,1,21,0', '', '0,BLOCK,2,*T1,70,1,10,0,20,0,0,LINE,8,0,10,0,20,0,11,30,21,0,0,ENDBLK')).doc.list()[0] as unknown as InsertS;
   expect(e).toMatchObject({ type: 'insert', p: { x: 100, y: 50 }, rot: 0 }); expect(e.def).toMatchObject({ name: 'BANG_ACAD_1' }); expect(e.def.ents).toHaveLength(1);
+});
+it('LEADER: màu và bề dày nét theo DIMCLRD, DIMLWD; cỡ mũi tên không đổi khi SCALE', () => {
+  const ov = ',1001,ACAD,1000,DSTYLE,1002,{,1070,176,1070,1,1070,371,1070,35,1002,}', e = leads(readDxf(dxf(L + ov, DS)).doc)[0]; expect([e.color, e.lw]).toEqual([1, 35]);
+  expect(leads(readDxf(dxf(L.replace('8,0,', '8,0,62,3,'), DS)).doc)[0].color).toBe(3); expect(transform(e, scaling({ x: 0, y: 0 }, 3))).toMatchObject({ z: e.z, arms: [{ p: { x: 240, y: 90 } }] });
 });

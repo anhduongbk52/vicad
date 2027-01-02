@@ -12,7 +12,7 @@ import { evenWidth, isWide, setWidth, wid, widAt } from './width';
 import * as O from './ops';
 import { fitArcs, lengthenPoly } from './corners';
 import { scaleText } from './scale';
-import { applied, askDir, askFree, askText, G, R, askNum, askOpt, askPt, circle, deg, isPt, moved, num, select, strip, askDist, lenOr, nested } from './ask';
+import { applied, askDir, askFree, askText, G, R, askNum, askOpt, askPt, circle, deg, isPt, moved, num, select, strip, askDist, lenOr, nested, DIMOPTS, DimOwn, dimOwn } from './ask';
 import { mkHatch, restyle } from './hatch';
 import { buildRegions, regionAt } from './region';
 import { edges } from './entities';
@@ -119,14 +119,14 @@ function* cCenterLine(h: Runner): Cmd {
 function* cDimAngular(h: Runner): Cmd {
   const place = function* (c: Pt, mk: (q: Pt) => DimS | null, on?: [Pt, Pt]): Cmd {
     const ok = (q: Pt) => { const d = dist(q, c) > 1e-9 ? mk(q) : null; return d && dimArc(d).sw > 1e-9 ? d : null; };
-    let text: string | undefined;
+    let own: DimOwn = {};
     for (;;) {
-      const q = yield* askPt(tr('Vị trí cung kích thước'), { noSnap: true, opts: { T: tr('Chữ') }, preview: q => { const d = ok(q); return d ? [{ ...d, ...(text && { text }) }] : []; } });
+      const q = yield* askPt(tr('Vị trí cung kích thước'), { noSnap: true, opts: DIMOPTS, preview: q => { const d = ok(q); return d ? [{ ...d, ...own }] : []; } });
       if (!q) return;
-      if (!isPt(q)) { const s = yield* askFree(tr('Chữ kích thước (<> là giá trị đo)'), text ?? '<>'); text = !s || s === '<>' ? undefined : s; continue; }
+      if (!isPt(q)) { if ('opt' in q) own = yield* dimOwn(h, q.opt, own); continue; }
       const d = ok(q);
       if (!d) throw new O.OpError(tr('Không xác định được góc.'));
-      addDim(h.doc, { ...d, ...(text && { text }) }, on); return;
+      addDim(h.doc, { ...d, ...own }, on); return;
     }
   };
   const a = yield* pickAs(h, tr('Chọn cung, đường tròn hoặc đường thẳng'), a => round(a.e, a.p) ?? straight(a), '', { opts: { V: tr('Đỉnh và hai điểm') } }); // Enter là chỉ đỉnh, như AutoCAD
@@ -163,6 +163,8 @@ const ab = (l: LineS) => ({ a: l.a, b: l.b });
 /** Nối tiếp hoặc chung gốc từ kích thước thẳng gần nhất. */
 const chain = (baseline: boolean) => function* (h: Runner): Cmd {
   let prev: DimS | undefined = lastDim(h);
+  // Nối tiếp thì chữ không đủ chỗ được nâng lên trên khe (DIMTMOVE = 1) để khỏi đè kích thước bên cạnh, như AutoCAD
+  const own = (d: DimS): Pick<DimS, 'ov'> => (!baseline && !(d.ov?.tmove ?? d.ds?.tmove ?? 0) ? { ov: { ...d.ov, tmove: 1 } } : d.ov ? { ov: d.ov } : {});
   const pick = function* (): G<DimS | undefined> {
     const a = yield* pickOne(h, tr('Chọn kích thước thẳng hoặc góc làm gốc'));
     if (!isPick(a)) return undefined;
@@ -176,9 +178,9 @@ const chain = (baseline: boolean) => function* (h: Runner): Cmd {
     const p1 = baseline ? d.p1 : d.p2, gap = baseline ? (() => { const { s, k } = styleOf(d); return s.dli * k; })() : 0;
     // Dời ra xa gốc gióng mới, xét lại từng lần; gốc nằm trên đường kích thước thì dời xuống, như AutoCAD
     const at = (q: Pt) => add(d.p3, mul(n, dot(sub(d.p3, q), n) > 1e-9 ? gap : -gap));
-    // Kích thước góc: cả hai lệnh đi từ cạnh chỉ trước (p1), như AutoCAD; cung nằm trong góc nhỏ
-    const turn = (q: Pt): DimS => { const c = d.p4!, u = unit(sub(d.p1, c)), w = unit(sub(q, c)), m = len(add(u, w)) > 1e-9 ? unit(add(u, w)) : perp(u); return { type: 'dim', kind: 'angular', p1: baseline ? d.p1 : q, p2: baseline ? q : d.p1, p3: add(c, mul(m, dist(c, d.p3) + gap)), p4: c, rot: 0, ...flatOf(h.ucs), h: d.h, dec: d.dec, ...(d.st && { st: d.st }), ...(d.ds && { ds: d.ds }), ...(d.ov && { ov: d.ov }) }; };
-    const mk = (q: Pt): DimS => d.kind === 'angular' ? turn(q) : ({ type: 'dim', kind: 'linear', p1, p2: q, p3: at(q), rot, ...flatOf(h.ucs), h: d.h, dec: d.dec, ...(d.st && { st: d.st }), ...(d.ds && { ds: d.ds }), ...(d.ov && { ov: d.ov }) });
+    // Kích thước góc, như AutoCAD: chung gốc thì đi từ cạnh chỉ trước (p1), nối tiếp thì từ cạnh có điểm đo gần điểm bấm hơn; cung nằm trong góc nhỏ
+    const turn = (q: Pt): DimS => { const c = d.p4!, w = unit(sub(q, c)), far = !baseline && dist(d.p2, q) < dist(d.p1, q) - 1e-9, from = far ? d.p2 : d.p1, u = unit(sub(from, c)), m = len(add(u, w)) > 1e-9 ? unit(add(u, w)) : perp(u); return { type: 'dim', kind: 'angular', p1: baseline || far ? from : q, p2: baseline || far ? q : from, p3: add(c, mul(m, dist(c, d.p3) + gap)), p4: c, rot: 0, ...flatOf(h.ucs), h: d.h, dec: d.dec, ...(d.st && { st: d.st }), ...(d.ds && { ds: d.ds }), ...own(d) }; };
+    const mk = (q: Pt): DimS => d.kind === 'angular' ? turn(q) : ({ type: 'dim', kind: 'linear', p1, p2: q, p3: at(q), rot, ...flatOf(h.ucs), h: d.h, dec: d.dec, ...(d.st && { st: d.st }), ...(d.ds && { ds: d.ds }), ...own(d) });
     const a = yield* askPt(tr('Gốc đường gióng tiếp theo, Enter để kết thúc'), { opts: { S: tr('Chọn kích thước gốc', 'nút'), ...(marks.length && { U: tr('Lùi') }) }, preview: q => (dimValue(mk(q)) > 1e-9 ? [mk(q)] : []) });
     if (!a) return;
     if (!isPt(a)) { if ('opt' in a && a.opt === 'U') { const [n, p] = marks.pop()!; h.doc.back(n); prev = p; } else prev = yield* pick(); continue; }
@@ -404,7 +406,7 @@ const split = (equal: boolean) => function* (h: Runner): Cmd {
     h.mem.divide = n;
     for (let i = closed ? 0 : 1; i < n; i++) at.push((L * i) / n);
   } else {
-    const d = yield* size(tr('Khoảng cách'), h.mem.measure, v => v > 0), u = nearest(a.e, a.p)?.u ?? 0, back = a.e.type !== 'circle' && u > 1e-6 && curveLen(O.subCurve(a.e, 0, u)) > curveLen(a.e) / 2; // như AutoCAD: bấm quá nửa chiều dài thì đo từ cuối, kể cả hình kín
+    const d = yield* size(tr('Khoảng cách'), h.mem.measure, v => v > 0), u = nearest(a.e, a.p)?.u ?? 0, back = a.e.type === 'poly' ? u > (a.e.closed ? a.e.v.length : a.e.v.length - 1) / 2 + 1e-9 : a.e.type !== 'circle' && u > 1e-6 && curveLen(O.subCurve(a.e, 0, u)) > curveLen(a.e) / 2; // như AutoCAD: bấm quá nửa thì đo từ cuối, kể cả hình kín; đa tuyến tính nửa theo số đoạn
     if (L / d > 10000) throw new O.OpError(tr('Khoảng cách quá nhỏ (hơn 10.000 điểm).'));
     h.mem.measure = d;
     for (let s = d; s < L - 1e-9; s += d) at.push(back ? L - s : s);
@@ -433,7 +435,14 @@ export function lengthen(e: Shape, q: Pt, f: (l: number) => number): Shape {
     let lo = 0, hi = TAU; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (curveLen(at(m)) < n) lo = m; else hi = m; }
     return at(hi);
   }
-  if (e.type !== 'line' && e.type !== 'arc') throw new O.OpError(tr('Chỉ đổi được chiều dài đoạn thẳng, cung tròn, cung elip và đa tuyến hở.'));
+  if (e.type === 'spline' && !e.closed) { // như AutoCAD: spline chỉ rút ngắn được
+    const ps = prims(e), top = ps.length, L = along3(e as Entity).L, n = f(L), back = dist(q, primAt(ps[0], 0)) < dist(q, primAt(ps[top - 1], 1)), cut = (u: number) => (back ? O.subCurve(e, u, top) : O.subCurve(e, 0, u));
+    if (!(n > 1e-9)) throw new O.OpError(tr('Chiều dài mới phải lớn hơn 0.'));
+    if (n > L * (1 + 1e-9)) throw new O.OpError(tr('Spline chỉ rút ngắn được, không kéo dài được.'));
+    let lo = 0, hi = top; for (let i = 0; i < 45; i++) { const m = (lo + hi) / 2, l = along3(cut(m) as Entity).L; if (back ? l > n : l < n) lo = m; else hi = m; }
+    return cut(hi);
+  }
+  if (e.type !== 'line' && e.type !== 'arc') throw new O.OpError(tr('Chỉ đổi được chiều dài đoạn thẳng, cung tròn, cung elip, spline và đa tuyến hở.'));
   const za = (e.type === 'line' && e.lift?.z) || 0, zb = (e.type === 'line' && e.lift?.z1) || 0, l = Math.hypot(curveLen(e), zb - za), n = f(l);
   if (!(n > 1e-9)) throw new O.OpError(tr('Chiều dài mới phải lớn hơn 0.'));
   // Đoạn dốc: tính theo chiều dài thật và kéo theo độ dốc, như AutoCAD

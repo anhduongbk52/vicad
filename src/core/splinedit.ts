@@ -96,18 +96,18 @@ function* fitData(h: Runner, now: () => Entity & SplineS, put: Put): G<void> {
   if (!now().fit) return h.log(tr('Đường cong này dựng từ điểm điều khiển, không có điểm đi qua.'), true);
   for (;;) {
     const e = now(), f = e.fit!; if (!f) return; const o = yield* askOpt(tr('Điểm đi qua'), { A: tr('Thêm'), D: tr('Bỏ', 'điểm'), M: tr('Dời'), T: tr('Tiếp tuyến hai đầu'), P: tr('Bỏ hết, chỉ giữ hình'), X: tr('Xong') }, 'X'); if (o === 'X') return;
-    if (o === 'P') { const { fit: _, ...g } = e; put(mkSpline(g.deg, g.knots, g.c, g.w)); return; }
+    if (o === 'P') { const { fit: _, tan: __, ...g } = e; put(mkSpline(g.deg, g.knots, g.c, g.w)); return; }
     if (o === 'T') { if (e.closed) { h.log(tr('Đường cong kín không có hai đầu.'), true); continue; } const at = (z: boolean) => { const b = bezOf(e), u = unit(primTangent(b[z ? b.length - 1 : 0], z ? 1 : 0)); return u; }; const p = yield* askPt(tr('Hướng ở đầu đường, Enter để giữ'), { base: f[0], preview: q => { const s = same(q, f[0]) ? null : fitSpline(f, false, [unit(sub(q, f[0])), at(true)]); return s ? [s] : []; } }), t0 = isPt(p) && !same(p, f[0]) ? unit(sub(p, f[0])) : at(false), L = f[f.length - 1], q = yield* askPt(tr('Hướng ở cuối đường, Enter để giữ'), { base: L, preview: q => { const s = same(q, L) ? null : fitSpline(f, false, [t0, unit(sub(L, q))]); return s ? [s] : []; } }), t1 = isPt(q) && !same(q, L) ? unit(sub(L, q)) : at(true); put(fitSpline(f, false, [t0, t1])); continue; }
     const p = yield* askPt(o === 'A' ? tr('Điểm mới') : tr('Chọn điểm')); if (!isPt(p)) continue; const i = near(f, p);
-    if (o === 'D') put(f.length > (e.closed ? 3 : 2) ? fitSpline(f.filter((_, k) => k !== i), e.closed) : null, tr('Đường cong cần ít nhất hai điểm.'));
+    if (o === 'D') put(f.length > (e.closed ? 3 : 2) ? fitSpline(f.filter((_, k) => k !== i), e.closed, e.tan) : null, tr('Đường cong cần ít nhất hai điểm.'));
     else if (o === 'M') { const q = yield* askPt(tr('Vị trí mới'), { base: f[i], preview: q => [movePoint(e, i, q)] }); if (isPt(q)) put(movePoint(e, i, q)); }
-    else { const u = nearest(e, p)!.u, us = f.map((q, k) => (k ? nearest(e, q)!.u : 0)); let k = us.findIndex(x => x > u); const n = e.closed ? 0 : bezOf(e).length; if (k < 0) k = f.length; if (!e.closed && u < 1e-6) k = 0; else if (!e.closed && u > n - 1e-6) k = f.length; put(fitSpline([...f.slice(0, k), p, ...f.slice(k)], e.closed)); }
+    else { const u = nearest(e, p)!.u, us = f.map((q, k) => (k ? nearest(e, q)!.u : 0)); let k = us.findIndex(x => x > u); const n = e.closed ? 0 : bezOf(e).length; if (k < 0) k = f.length; if (!e.closed && u < 1e-6) k = 0; else if (!e.closed && u > n - 1e-6) k = f.length; put(fitSpline([...f.slice(0, k), p, ...f.slice(k)], e.closed, e.tan)); }
   }
 }
 function* vertices(h: Runner, now: () => Entity & SplineS, put: Put): G<void> {
   for (;;) {
     const e = now(), o = yield* askOpt(tr('Điểm điều khiển'), { A: tr('Thêm'), D: tr('Bỏ', 'điểm'), M: tr('Dời'), W: tr('Trọng số'), E: tr('Nâng bậc'), X: tr('Xong') }, 'X'); if (o === 'X') return;
-    const { fit: _, ...bare } = e, free = (c: Pt[], w = e.w, k = e.knots, d = e.deg) => mkSpline(d, k, c, w);
+    const { fit: _, tan: __, ...bare } = e, free = (c: Pt[], w = e.w, k = e.knots, d = e.deg) => mkSpline(d, k, c, w);
     if (o === 'E') { const n = (yield* askNum(tr('Bậc mới'), Math.min(e.deg + 1, 25), v => Number.isInteger(v) && v >= e.deg && v <= 25))!; if (n > e.deg) put(joinBez(bezOf(e).map(b => raise(b, n)))); continue; }
     const p = yield* askPt(o === 'A' ? tr('Điểm trên đường cong') : tr('Chọn điểm')); if (!isPt(p)) continue; const i = near(e.c, p), twin = (k: number) => k === i || (e.closed && same(e.c[k], e.c[i], 1e-9));
     if (o === 'A') put(insertKnot(bare, knotAt(e, nearest(e, p)!.u)));

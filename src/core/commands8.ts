@@ -101,7 +101,7 @@ export function reverse(e: Shape): Shape | null {
   const l = e.lift; if (l) { const r = reverse({ ...e, lift: undefined } as Shape), s = l.s && reverse(l.s); return r && withLift(r, { ...l, ...(e.type === 'line' && { z: l.z1, z1: l.z }), ...(l.zs && { zs: [...l.zs].reverse() }), ...(s && { s }) }); }
   if (e.type === 'line') return { ...e, a: e.b, b: e.a };
   if (e.type === 'poly') { const n = e.v.length; return { ...e, v: e.v.map((_, i) => { const k = n - 1 - i, s = e.v[(k - 1 + n) % n], end = !e.closed && !k; return { x: e.v[k].x, y: e.v[k].y, ...(e.v[k].z !== undefined && { z: e.v[k].z }), b: end ? 0 : -s.b, ...(!end && flipW(s)) }; }) }; }
-  if (e.type === 'spline') { const m = e.knots[0] + e.knots[e.knots.length - 1]; return { ...e, c: [...e.c].reverse(), knots: e.knots.map(k => m - k).reverse(), ...(e.w && { w: [...e.w].reverse() }), ...(e.fit && { fit: [...e.fit].reverse() }) }; }
+  if (e.type === 'spline') { const m = e.knots[0] + e.knots[e.knots.length - 1]; return { ...e, c: [...e.c].reverse(), knots: e.knots.map(k => m - k).reverse(), ...(e.w && { w: [...e.w].reverse() }), ...(e.fit && { fit: [...e.fit].reverse() }), ...(e.tan && { tan: [e.tan[1] && mul(e.tan[1], -1), e.tan[0] && mul(e.tan[0], -1)] }) }; }
   return null;
 }
 function* cReverse(h: Runner): Cmd {
@@ -214,8 +214,9 @@ function* cChprop(h: Runner): Cmd {
 }
 export function* props(h: Runner, es: Entity[]): Cmd {
   for (;;) {
-    const o = yield* askOpt(tr('Thuộc tính cần đổi'), { C: tr('Màu'), LA: 'Layer', LT: tr('Kiểu nét'), LW: tr('Bề dày nét'), S: tr('Tỷ lệ kiểu nét'), X: tr('Xong') }, 'X');
+    const o = yield* askOpt(tr('Thuộc tính cần đổi'), { C: tr('Màu'), LA: 'Layer', LT: tr('Kiểu nét'), LW: tr('Bề dày nét'), S: tr('Tỷ lệ kiểu nét'), T: tr('Độ dày'), X: tr('Xong') }, 'X');
     if (o === 'X') return;
+    if (o === 'T') { if (yield* askNum(tr('Độ dày'), 0)) h.log(tr('HeronCAD vẽ phẳng nên không có độ dày; các đối tượng giữ nguyên.'), true); continue; }
     if (o === 'C') { const c = yield* askColor(); if (c) h.doc.setProps(ids(es), { color: c.v }); }
     else if (o === 'LT') { const c = yield* askLtype(h.doc); if (c) h.doc.setProps(ids(es), { ltype: c.v }); }
     else if (o === 'LW') { const c = yield* askLw(); if (c) h.doc.setProps(ids(es), { lw: c.v }); }
@@ -297,6 +298,8 @@ function* cDimSpace(h: Runner): Cmd {
   for (const side of [1, -1]) es.filter(e => (off(e) >= 0 ? 1 : -1) === side).sort((p, q) => Math.abs(off(p)) - Math.abs(off(q))).forEach((e, i) => { const v = mul(n, side * g * (i + 1) - off(e)); h.doc.replace(e.id, { ...e, p3: add(e.p3, v), ...(e.tp && { tp: add(e.tp, v) }) }); });
 }
 const home = <T extends DimS>(e: T): T => { const { tp, ta, ...g } = e; return g as T; };
+/** Góc chữ; 0 là trả về hướng mặc định, như AutoCAD. */
+const leaned = (e: DimS, v: number, h: Runner): DimS => { const { ta, ...g } = e; return v ? { ...g, ta: norm(v * deg + h.ucs.a) } : g; };
 function* cDimTedit(h: Runner): Cmd {
   const one = h.sel.size === 1 ? h.doc.get([...h.sel][0]) : undefined, a = one ? { e: one } : yield* pickOne(h, tr('Chọn kích thước')); if (!a || typeof a === 'string') return;
   const e = a.e; if (!isDim(e) || e.kind === 'ordinate') return err(tr('Hãy chọn một kích thước.'));
@@ -304,7 +307,7 @@ function* cDimTedit(h: Runner): Cmd {
   const q = yield* askPt(tr('Vị trí mới của chữ'), { noSnap: true, opts: { L: tr('Trái'), R: tr('Phải'), C: tr('Giữa'), H: tr('Về chỗ cũ'), A: tr('Góc') }, preview: q => [put(q)] }); if (!q) return;
   if (isPt(q)) { h.doc.replace(e.id, put(q)); return; }
   if (!('opt' in q)) return;
-  if (q.opt === 'A') { const v = yield* askAng(h, tr('Góc chữ (độ)'), 0); if (v !== null) h.doc.replace(e.id, { ...e, ta: norm(v * deg + h.ucs.a) }); return; }
+  if (q.opt === 'A') { const v = yield* askAng(h, tr('Góc chữ (độ)'), 0); if (v !== null) h.doc.replace(e.id, leaned(e, v, h)); return; }
   h.doc.replace(e.id, q.opt === 'H' ? home(e) : { ...home(e), ov: { ...e.ov, just: q.opt === 'L' ? 1 : q.opt === 'R' ? 2 : 0 } });
 }
 function* cDimEdit(h: Runner): Cmd {
@@ -313,7 +316,7 @@ function* cDimEdit(h: Runner): Cmd {
   const es = yield* dims(h), w = o === 'O' ? (yield* askAng(h, tr('Góc đường gióng so với trục X (độ), 0 để trở lại vuông góc'), 0)) ?? 0 : 0;
   for (const e of es) {
     if (o === 'H') h.doc.replace(e.id, home(e)); else if (o === 'N') { const { text, ...g } = e; h.doc.replace(e.id, s && s !== '<>' ? { ...g, text: s } : (g as DimS)); }
-    else if (o === 'R') h.doc.replace(e.id, { ...e, ta: norm(v! * deg + h.ucs.a) }); else if (straightDim(e)) { const { ob, ...g } = e; h.doc.replace(e.id, w ? { ...g, ob: w * deg + h.ucs.a } : (g as DimS)); }
+    else if (o === 'R') h.doc.replace(e.id, leaned(e, v ?? 0, h)); else if (straightDim(e)) { const { ob, ...g } = e; h.doc.replace(e.id, w ? { ...g, ob: w * deg + h.ucs.a } : (g as DimS)); }
   }
 }
 /** Đặt riêng một biến cho một kích thước. */

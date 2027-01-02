@@ -101,9 +101,9 @@ function* cSolid(h: Runner): Cmd {
 function* cChange(h: Runner): Cmd {
   const es = yield* select(h); if (!es.length) return; if (h.byAll) es.reverse();
   const a = yield* askPt(tr('Điểm thay đổi, hoặc P để đổi thuộc tính'), { opts: { P: tr('Thuộc tính') } }); if (a && !isPt(a)) { yield* props(h, es); return; }
-  const own = es.length === 1 ? a : null; let n = 0;
+  const own = es.length === 1 ? a : null, way = (o: Pt, q: Pt) => { if (!h.ortho()) return q; const A = toUcs(h.ucs, o), B = toUcs(h.ucs, q); return toWorld(h.ucs, Math.abs(B.x - A.x) > Math.abs(B.y - A.y) ? pt(B.x, A.y) : pt(A.x, B.y)); }; let n = 0; // bật vuông góc thì đường thẳng thành ngang hoặc đứng
   for (const e of [...es.filter(x => x.type === 'line'), ...es.filter(x => x.type !== 'line')]) { // đường thẳng đổi ngay, rồi mới hỏi từng đối tượng còn lại
-    if (e.type === 'line') { if (!a) continue; const near = dist(a, e.a) <= dist(a, e.b), o = near ? e.b : e.a; if (same(a, o)) continue; h.doc.replace(e.id, near ? { ...e, a } : { ...e, b: a }); n++; }
+    if (e.type === 'line') { if (!a) continue; const near = dist(a, e.a) <= dist(a, e.b), o = near ? e.b : e.a, q = way(o, a); if (same(q, o)) continue; h.doc.replace(e.id, near ? { ...e, a: q } : { ...e, b: q }); n++; }
     else if (e.type === 'circle') { const r = own ? dist(own, e.c) : yield* askDist(h, tr('Bán kính mới'), e.r, v => v > 0); if (r && r > 1e-9) { h.doc.replace(e.id, { ...e, r }); n++; } }
     else if (e.type === 'insert') {
       const p = own ?? (yield* askPt(tr('Điểm chèn mới, Enter để giữ nguyên'))), to = isPt(p) ? p : e.p, v = yield* askTurn(h, tr('Góc xoay (độ)'), to, norm(e.rot - h.ucs.a) / deg), t = v === null ? 0 : v * deg + h.ucs.a - e.rot;
@@ -122,20 +122,24 @@ function* cChange(h: Runner): Cmd {
 }
 /** MTEXT hỏi ở dòng lệnh: hai góc khung (hoặc bề rộng), rồi từng dòng chữ tới khi gặp dòng trống. */
 function* cMtext(h: Runner): Cmd {
-  const a = yield* askPt(tr('Góc thứ nhất của khung chữ')); if (!isPt(a)) return;
+  const f = yield* askFrame(h, tr('Góc thứ nhất của khung chữ')); if (!f) return;
+  const ls: string[] = []; for (;;) { const r = yield { kind: 'text', free: true, msg: tr('Dòng chữ, để trống để kết thúc') }; if (!r || !('text' in r) || !r.text.trim()) break; ls.push(...symbols(r.text.trimEnd()).split('\\P')); }
+  if (ls.length) h.doc.add({ ...f.t, s: f.flow(ls.join('\n')) });
+}
+/** Hỏi khung của chữ nhiều dòng; flow ngắt dòng theo bề rộng khung. */
+export function* askFrame(h: Runner, msg: string): G<{ t: TextS; flow: (s: string) => string } | null> {
+  const a = yield* askPt(msg); if (!isPt(a)) return null;
   let st = h.doc.textStyle, z = st.h || h.mem.textH, rot = 0, j = 'TL', w = 0, p = a; const J = 'TL TC TR ML MC MR BL BC BR'.split(' ');
   for (;;) {
-    const b = yield* askPt(tr('Góc đối diện của khung chữ'), { ...(h.ucs.a || rot ? { preview: q => { const u = { o: a, a: h.ucs.a + rot * deg }, B = toUcs(u, q); return [poly([pt(0, 0), pt(B.x, 0), B, pt(0, B.y)].map(k => toWorld(u, k)), true)]; } } : { box: a }), opts: { H: tr('Chiều cao chữ'), J: tr('Căn lề'), R: tr('Góc xoay (độ)'), S: tr('Kiểu chữ'), W: tr('Bề rộng') } }); if (!b) return;
+    const b = yield* askPt(tr('Góc đối diện của khung chữ'), { ...(h.ucs.a || rot ? { preview: q => { const u = { o: a, a: h.ucs.a + rot * deg }, B = toUcs(u, q); return [poly([pt(0, 0), pt(B.x, 0), B, pt(0, B.y)].map(k => toWorld(u, k)), true)]; } } : { box: a }), opts: { H: tr('Chiều cao chữ'), J: tr('Căn lề'), R: tr('Góc xoay (độ)'), S: tr('Kiểu chữ'), W: tr('Bề rộng') } }); if (!b) return null;
     if (isPt(b)) { const i = J.indexOf(j), f = (i % 3) / 2, g = Math.floor(i / 3) / 2, u = { o: h.ucs.o, a: h.ucs.a + rot * deg }, A = toUcs(u, a), B = toUcs(u, b), x0 = Math.min(A.x, B.x), y1 = Math.max(A.y, B.y); w = Math.abs(A.x - B.x); p = toWorld(u, { x: x0 + w * f, y: y1 - Math.abs(A.y - B.y) * g }); break; }
     if (!('opt' in b)) continue;
     if (b.opt === 'H') z = h.mem.textH = (yield* askDist(h, tr('Chiều cao chữ'), z, v => v > 0))!; else if (b.opt === 'R') rot = (yield* askTurn(h, tr('Góc xoay (độ)'), a, 0)) ?? 0;
     else if (b.opt === 'J') j = yield* askOpt(tr('Căn theo'), Object.fromEntries(J.map(k => [k, k])), j); else if (b.opt === 'W') { w = (yield* askDist(h, tr('Bề rộng (0: không ngắt dòng)'), 0, v => v >= 0))!; break; }
     else { const n = yield* askText(tr('Tên kiểu chữ'), st.name), s = h.doc.styles.find(s => s.name.toLowerCase() === (n ?? '').toLowerCase()); if (s) { st = h.doc.textStyle = s; z = s.h || z; } else h.log(tr('Không có kiểu chữ này. Dùng ST để tạo.'), true); }
   }
-  const ls: string[] = []; for (;;) { const r = yield { kind: 'text', free: true, msg: tr('Dòng chữ, để trống để kết thúc') }; if (!r || !('text' in r) || !r.text.trim()) break; ls.push(...symbols(r.text.trimEnd()).split('\\P')); }
-  if (!ls.length) return;
   const i = J.indexOf(j), t: TextS = { type: 'text', p, h: z, rot: rot * deg + h.ucs.a, s: '', ha: (i % 3) as 0 | 1 | 2, va: (3 - Math.floor(i / 3)) as 1 | 2 | 3 };
-  h.doc.add({ ...t, s: ls.flatMap(l => (w > 0 ? wrap(l, z, { ...t, ...styled(st) }, w) : [l])).join('\n') });
+  return { t, flow: s => s.split('\n').flatMap(l => (w > 0 ? wrap(l, z, { ...t, ...styled(st) }, w) : [l])).join('\n') };
 }
 /** -DWGPROPS: đặt một thuộc tính bản vẽ từ dòng lệnh, dùng được trong file lệnh và cho AI. */
 function* cProp(h: Runner): Cmd {

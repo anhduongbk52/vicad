@@ -8,7 +8,7 @@ import { readDxf, writeDxf } from '../src/core/dxf';
 import { type CircleS, type DimS, type Entity, type InsertS, type LineS, type PolyS, type TextS, bbox, dimFoot, dimGeo, dimValue, textBox } from '../src/core/entities';
 import { jogPts } from '../src/core/dimx';
 import { seat } from '../src/core/dimgeo';
-import { grips, moveGrip, stretch } from '../src/core/ops';
+import { grips, moveGrip, scaling, stretch, transform } from '../src/core/ops';
 import { trueArea } from '../src/core/true3';
 import type { Pt } from '../src/core/geom';
 
@@ -115,7 +115,7 @@ describe('tùy chọn lệnh', () => {
     const c = at('ATTDEF|C||TAG1|MD|3,3|2|0'); expect([c.md, c.prompt, c.s]).toEqual([2, undefined, 'MD']); const p = at('ATTDEF|P||TAG1|Hoi|MD|J|MC|3,3|2|30'); expect(p).toMatchObject({ md: 8, ha: 1, va: 2 }); expect(p.rot).toBeCloseTo(30 * rad);
     const f = at('ATTDEF|L||TAG1|Hoi|MD|J|F|3,3|30,3|2'); expect(f.fix).toBeUndefined(); expect(textBox({ ...f, s: 'TAG1' }).x1).toBeCloseTo(27); // co theo mã thuộc tính
     const d = new Doc(), h = new Runner(d); h.register(COMMANDS); const go = (...k: string[]) => { h.start('ATTDEF'); k.forEach(s => h.submit(s)); }; go('I', '', 'T1', 'H', 'V', '3,3', '2', '0'); go('', 'T2', 'H', 'V', '3,13', '2', '0'); go('I', '', 'T3', 'H', 'V', '3,23', '2', '0'); expect(d.list().map(e => !!(e as TextS).hid)).toEqual([true, true, false]);
-    const m = again(run('ATTDEF|M||TAG1|Hoi|mot\\Phai|3,3|2|0')); expect(last<TextS>(m)).toMatchObject({ s: 'mot\nhai', tag: 'TAG1' });
+    const m = again(run('ATTDEF|M||TAG1|Hoi|mot|hai||3,3|H|2|W|0')); expect(last<TextS>(m)).toMatchObject({ s: 'mot\nhai', tag: 'TAG1' });
   });
 });
 
@@ -161,5 +161,76 @@ describe('chữ và đường gióng của kích thước, đợt 13', () => {
   it('kéo điểm nắm của chữ: chữ đè đầu đường kích thước thì bị đẩy ra như DIMTEDIT', () => {
     const d = dim(run(H)), i = grips(d).length - 1, c = grips(d)[i];
     near(seat(moveGrip(d, i, { x: 82, y: c.y }) as DimS), 84.9, 60, 0.1); near((moveGrip(d, i, { x: 40, y: c.y }) as DimS).tp!, 40, c.y); near(seat(moveGrip(d, i, { x: 90, y: c.y + 5 }) as DimS), 90, 65, 0.05);
+  });
+});
+
+describe('kéo giãn kích thước đã dời chữ và chữ của góc nhỏ, đợt 14', () => {
+  const two = ['LINE|50.99,59.42|12.6140,70.7020|', 'LINE|50.99,59.42|12.2453,49.4778|', 'DIMANGULAR|17.4110,69.2917|17.0884,50.7205|33.0732,57.6909'], deg = (v: number) => (v * Math.PI) / 180, P = (r: number, a: number) => `${(r * Math.cos(deg(a))).toFixed(4)},${(r * Math.sin(deg(a))).toFixed(4)}`;
+  const small = (a0: number, sw: number, r: number) => dim(run(`DIMANGULAR||0,0|${P(40, a0)}|${P(40, a0 + sw)}|${P(r, a0 + sw / 2)}`));
+  it('DIMALIGNED đã dời chữ: chữ đi đúng đoạn kéo, đường kích thước đi qua chữ', () => {
+    const d = dim(edit(run('DIMALIGNED|62.14,15.57|19.99,5.31|19.0,66.38'), 'DIMTEDIT', '83.93,11.0')), e = stretch(d, { x0: -60, y0: -60, x1: 34.63, y1: 48.22 }, { x: -4.11, y: 6.97 }) as DimS;
+    near(seat(e), 79.82, 17.97, 0.02); near(dimFoot(e, e.p2), 15.8, 13.42, 0.02);
+  });
+  it('chữ ở chỗ mặc định trong khung mà có điểm đo cùng đi: đường kích thước đứng yên', () => {
+    const e = dim(run('DIMLINEAR|39.56,41.85|75.9,42.42|H|72.85,29.37', 'STRETCH|C|-60,30.19|160,120||0,0|-3,-1.26')); near(dimFoot(e, e.p2), 72.9, 29.37); near(e.p2, 72.9, 41.16);
+  });
+  it('góc: chỉ dời một phần thì chữ dời tay về chỗ mặc định', () => {
+    const d = edit(run('DIMANGULAR||70.78,46.71|47.2842,55.2508|62.2056,23.2264|61.5343,31.2660'), 'DIMTEDIT', '43.4750,42.4846'), e = stretch(dim(d), { x0: -60, y0: -60, x1: 67.56, y1: 49.39 }, { x: 6.76, y: 7.97 }) as DimS; expect(e.tp).toBeUndefined(); near(dimGeo(e).at, 57.57, 38.56, 0.3);
+  });
+  it('chữ không lọt trong cung: đặt trước đầu cung thứ nhất theo tiếp tuyến, điểm giữ ở hai phần ba', () => {
+    for (const [a0, sw, r, x, y] of [[0, 25, 9, 7.57, -8.44], [80, 25, 9, 9.62, 5.99], [200, 25, 9, -6.28, 4.54], [320, 12, 20, 8.15, -16.45], [0, 40, 9, 9.62, -6.01]] as const) near(dimGeo(small(a0, sw, r)).at, x, y, 0.4);
+    const e = small(0, 30, 9); near(e.p3, 9 * Math.cos(deg(20)), 9 * Math.sin(deg(20)), 0.01);
+  });
+  it('kéo sang phần góc bên kia: kích thước theo phần góc đó và vẫn bám hai đường', () => {
+    const d = run(...two, 'STRETCH|C|-60,-60|46.26,120||0,0|7.9,-6.08'), e = dim(d); expect(dimValue(e)).toBeCloseTo(142.86, 1); expect(e.bond?.map(p => p.s)).toEqual(['a1', 'a2', 'b1', 'b2']);
+  });
+});
+
+describe('chữ có góc riêng, chữ nằm ngang, DIMTMOVE, đợt 14', () => {
+  const vars = (o: Record<string, number>) => Object.entries({ DIMTMOVE: 0, DIMTAD: 1, DIMTOH: 0, DIMTIH: 0, ...o }).map(([k, v]) => `${k}|${v}`), C = 'CIRCLE|0,0|10';
+  const ends = (d: DimS) => dimGeo(d).segs.slice(dimGeo(d).ne), has = (d: DimS, a: [number, number], b: [number, number], t = 0.02) => ends(d).some(([p, q]) => Math.hypot(p.x - a[0], p.y - a[1]) < t && Math.hypot(q.x - b[0], q.y - b[1]) < t);
+  it('bán kính: đường kích thước gập ngang tới chữ, DXF ghi điểm chữ trên đoạn ngang', () => {
+    const e = dim(run(...vars({ DIMTAD: 0, DIMTOH: 1 }), C, 'DIMRADIUS|10,0|20,10')); near(dimGeo(e).at, 26.11, 10, 0.4); expect(has(e, [20, 10], [22.5, 10])).toBe(true);
+    for (const o of [{ DIMTAD: 0, DIMTOH: 1 }, { DIMTAD: 1, DIMTOH: 1 }, { DIMTAD: 1, DIMTIH: 1 }]) for (const q of ['20,10', '-20,-10', '5,3']) { const d = run(...vars(o), C, `DIMRADIUS|10,0|${q}`), g = dimGeo(dim(d)).at; near(dimGeo(dim(again(d))).at, g.x, g.y); }
+    const t = dim(edit(run(...vars({ DIMTOH: 1, DIMTIH: 1 }), C, 'DIMRADIUS|10,0|20,10'), 'DIMTEDIT', '-25,8')); near(t.tp!, -25, 8); near(t.p3, 16, 8); near(dimGeo(t).at, -25, 9.875); near(dimGeo(stretch(t, { x0: -90, y0: -90, x1: 90, y1: 90 }, { x: 5, y: 5 }) as DimS).at, -20, 14.875);
+  });
+  it('lựa chọn T và A khi đặt kích thước; góc 0 là hướng mặc định', () => {
+    const o = dim(run(...vars({}), 'DIMORDINATE|10,10|T|a<>|A|30|10,20')); expect([o.text, +(o.ta! / rad).toFixed(3)]).toEqual(['a<>', 30]); near(dimGeo(dim(run(...vars({}), 'DIMORDINATE|10,10|A|30|10,20'))).at, 10, 22.19, 0.05);
+    expect(dim(run(...vars({}), 'DIMLINEAR|0,0|40,0|A|30|A|0|20,10')).ta).toBeUndefined(); near(dimGeo(dim(run(...vars({}), C, 'DIMDIAMETER|10,0|A|90|20,10'))).at, 26.11, 10, 0.5);
+    const v = dim(run(...vars({}), 'DIMLINEAR|0,0|0,40|A|90|-10,20')); near(dimGeo(v).at, -10, 20); // góc riêng thì chữ nằm giữa đường
+    near(dimGeo(dim(run(...vars({}), 'DIMLINEAR|0,0|0,4|V|A|30|T|abcd|-10,2'))).at, -7.81, 9, 0.05);
+  });
+  it('DIMTMOVE = 1: đường dẫn tới chữ khi chữ cách đường quá cỡ chữ cộng khe', () => {
+    const at = (q: string, ...l: string[]) => dim(edit(run(...vars({ DIMTMOVE: 1 }), ...(l.length ? l : ['DIMLINEAR|0,0|40,0|H|20,10'])), 'DIMTEDIT', q));
+    near(dimGeo(at('20,13')).at, 20, 14.875); expect(has(at('20,13'), [20, 10], [19.375, 13])).toBe(false); expect(has(at('20,13.5'), [20, 10], [19.375, 13.5])).toBe(true);
+    const g = at('25.456,25.456', 'DIMANGULAR||0,0|40,0|0,40|15.5563,15.5563'); near(dimGeo(g).at, 25.456, 25.456); expect(dimGeo(g).text.rot).toBe(0); expect(ends(g).length).toBe(2);
+  });
+  it('điểm đo sát đường kích thước vẫn có phần nhô của đường gióng', () => {
+    const e = dimGeo(dim(run(...vars({}), 'DIMLINEAR|0,0|40,10|H|20,10'))); expect(e.ne).toBe(2); near(e.segs[1][0], 40, 10.625); near(e.segs[1][1], 40, 11.25);
+  });
+});
+
+describe('ATTDEF và CHANGE, đợt 14', () => {
+  const T = 'ATTDEF||TAG1|Hoi|MD|';
+  it('Enter ở vị trí chữ: đặt ngay dưới thuộc tính trước, cùng cách căn, cỡ, góc', () => {
+    const d = run(T + 'J|MC|3,3|4|30', 'LINE|0,0|5,5|', 'ATTDEF||TAG2|Hoi|MD|'), t = last<TextS>(d); expect(t).toMatchObject({ tag: 'TAG2', s: 'MD', ha: 1, va: 2, h: 4 }); expect(t.rot).toBeCloseTo(30 * rad); near(t.p, 3 + 3.21, 3 - 5.56, 0.15);
+    expect(textBox({ ...last<TextS>(run(T + 'J|F|3,3|30,3|2', 'ATTDEF||TAG2|Hoi|MD|')), s: 'TAG2' }).x1).toBeCloseTo(27); expect(last<TextS>(run('ATTDEF|M||TAG1|Hoi|a||3,3|H|3|J|MC|30,20', T + '9,9|2|0')).mt).toBeUndefined();
+  });
+  it('CHANGE khi bật vuông góc: đường thẳng thành ngang hoặc đứng', () => {
+    const go = (q: string) => { const d = run('LINE|0,0|10,3|'), h = new Runner(d); h.register(COMMANDS); h.ortho = () => true; h.sel.add(1); h.start('CHANGE'); h.submit(q); return last<LineS>(d).b; }; near(go('20,8'), 20, 0); near(go('12,20'), 0, 20);
+  });
+});
+
+describe('kéo giãn bán kính gập, hướng hai đầu SPLINE, CHAMFER đa tuyến kín, đợt 14', () => {
+  const J = ['SETVAR|DIMTAD|1', 'CIRCLE|0,0|30', 'DIMJOGGED|30,0|-20,-10|20,0|10,5'], jog = (s: string, l = J) => { const e = dim(run(...l, s)); return { c: e.x!.jog!.c, j: e.x!.jog!.j, p2: e.p2 }; };
+  it('dời tâm giả thì chỗ gập về giữa; dời đường tròn thì chỗ gập theo đầu mũi tên', () => {
+    const a = jog('STRETCH|C|-25,-15|-15,15||0,0|5,4'); near(a.c, -15, -6); near(a.j, 7.5, -3); near(a.p2, 30, 0);
+    const b = jog('STRETCH|C|28,-5|32,5||0,0|3,9'); near(b.c, -20, -10); near(b.j, 10.646, 0.631); near(b.p2, 28.943, 7.893);
+    const c = jog('STRETCH|C|8,-8|15,-2||0,0|2,3'); near(c.c, -20, -10); near(c.j, 13.518, -5); near(c.p2, 30, 0);
+  });
+  it('SPLINE giữ hướng hai đầu khi lưu, khi sửa điểm và khi biến đổi', () => {
+    const d = run('SPLINE|0,0|10,10|20,0|30,10||0,5|40,10'), e = d.list()[0] as Entity & { tan?: [Pt, Pt]; fit?: Pt[]; c: Pt[] }; expect(e.type).toBe('spline'); expect(e.tan).toBeTruthy();
+    const b = readDxf(writeDxf(d)).doc.list()[0] as typeof e; expect(b.fit).toHaveLength(4); near(b.tan![0], e.tan![0].x, e.tan![0].y); near(b.tan![1], e.tan![1].x, e.tan![1].y);
+    const r = transform(e, scaling({ x: 0, y: 0 }, 3)) as typeof e, m = moveGrip(r, 0, r.fit![0]) as typeof e; m.c.forEach((p, i) => near(p, r.c[i].x, r.c[i].y));
   });
 });

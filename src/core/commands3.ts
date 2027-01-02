@@ -7,7 +7,7 @@ import { DimS, Entity, HatchS, Shape } from './entities';
 import { flatOf } from './ucs';
 import { addDim } from './dimbond';
 import * as O from './ops';
-import { G, askNum, askOpt, askPt, deg, isPt, num, select, strip, askAng, nested } from './ask';
+import { G, askNum, askOpt, askPt, deg, isPt, num, select, strip, askAng, nested, DIMOPTS, DimOwn, dimOwn } from './ask';
 import { PATTERNS, hatchSegs, restyle } from './hatch';
 import type { Cmd, Command, Runner } from './runner';
 
@@ -116,17 +116,18 @@ function* cLayMerge(h: Runner): Cmd {
 const mk = (h: Runner, d: Pick<DimS, 'kind' | 'p1' | 'p2' | 'p3'> & Partial<DimS>): DimS => ({ type: 'dim', rot: 0, ...flatOf(h.ucs), ...h.doc.dimProps(d.kind), ...d });
 const ordinate = (h: Runner, p: Pt, q: Pt, rot: number) => mk(h, { kind: 'ordinate', p1: p, p2: q, p3: q, p4: h.mem.ord ?? h.ucs.o, rot });
 function* cOrdinate(h: Runner): Cmd {
-  let force: number | null = null;
+  let force: number | null = null, own: DimOwn = {};
   for (;;) {
     const g = h.inU(h.mem.ord ?? h.ucs.o), p = yield* askPt(tr`Điểm cần ghi tọa độ (gốc ${num(g.x)}, ${num(g.y)})`, { opts: { O: tr('Đặt gốc') } });
     if (!p) return;
     if (!isPt(p)) { const o = yield* askPt(tr('Gốc tọa độ để ghi kích thước')); if (isPt(o)) h.mem.ord = o; continue; }
     const u = h.ucs.a, rot = (q: Pt) => { const d = h.flat(sub(q, p)); return u + (force ?? (Math.abs(d.y) >= Math.abs(d.x) ? 0 : Math.PI / 2)); };
     for (;;) {
-      const q = yield* askPt(tr('Vị trí chữ'), { base: p, noSnap: true, opts: { X: tr('Tọa độ X'), Y: tr('Tọa độ Y') }, preview: q => (same(p, q) ? [] : [ordinate(h, p, q, rot(q))]) });
+      const q = yield* askPt(tr('Vị trí chữ'), { base: p, noSnap: true, opts: { X: tr('Tọa độ X'), Y: tr('Tọa độ Y'), ...DIMOPTS }, preview: q => (same(p, q) ? [] : [{ ...ordinate(h, p, q, rot(q)), ...own }]) });
       if (!q) return;
-      if (isPt(q)) { if (same(p, q)) continue; addDim(h.doc, ordinate(h, p, q, rot(q))); return; }
-      if ('opt' in q) force = q.opt === 'X' ? 0 : Math.PI / 2;
+      if (isPt(q)) { if (same(p, q)) continue; addDim(h.doc, { ...ordinate(h, p, q, rot(q)), ...own }); return; }
+      if ('opt' in q && q.opt in DIMOPTS) own = yield* dimOwn(h, q.opt, own);
+      else if ('opt' in q) force = q.opt === 'X' ? 0 : Math.PI / 2;
     }
   }
 }

@@ -1,6 +1,7 @@
 /** Kích thước liên kết: gắn điểm của kích thước vào hình, và cho kích thước chạy theo khi hình đổi (DIMASSOC = 2 của AutoCAD). */
 import { ArcP, EllP, Pt, Prim, Seg, add, ang, cross, dist, dot, ellAt, intersect, mid, mul, norm, polar, primAt, primNearest, pt, sub, unit } from './geom';
 import { DimS, Entity, InsertS, Shape, dimArc, dimGeo, prims, rays } from './entities';
+import { roundSeat } from './dimgeo';
 import { insertMat } from './blocks';
 import { mapX } from './dimx';
 import { ViewportS, toModel, toPaper } from './vport';
@@ -230,6 +231,14 @@ export function followDim(d: DimE, c: Change): DimE {
     if (p.vp !== undefined && lf !== undefined) { const a = c.had(p.vp), b = c.get(p.vp); if (a?.type === 'viewport' && b?.type === 'viewport' && a.k !== b.k && Math.abs(lf * a.k - 1) < 1e-6) lf = 1 / b.k; }
     to[p.s] = q; keep.push(near(q, p.at) && p === p0 ? p0 : { ...p, at: near(q, p.at) ? p.at : q });
   }
+  // Kéo giãn làm góc sang phần góc bên kia của hai đường: tia nay là phần kéo dài, không còn đầu đường để bám; bám vào chính hai đường
+  if (d.kind === 'angular' && d.ln && to.p1 && to.p2 && to.p4 && near(to.p4, d.p4!)) {
+    const back = (p: Pt, q: Pt) => { const u = unit(sub(q, d.p4!)), v = sub(p, d.p4!); return dot(u, v) < 0 && Math.abs(cross(u, v)) <= tol(p) * 10; }, pin = (s: Slot) => keep.find(p => p.s === s)!;
+    if ([to.p1, to.p2].some((q, i) => back(i ? d.p2 : d.p1, q)) && [to.p1, to.p2].every((q, i) => near(q, i ? d.p2 : d.p1) || back(i ? d.p2 : d.p1, q))) {
+      const two = (p: Pin, a: Slot, b: Slot): Pin[] => { const e = c.get(p.id); return e?.type === 'line' && p.k === 'e' && !p.sub && p.vp === undefined ? [{ s: a, k: 'e', id: e.id, i: 0, at: e.a }, { s: b, k: 'e', id: e.id, i: 1, at: e.b }] : []; };
+      const l = [...two(pin('p1'), 'a1', 'a2'), ...two(pin('p2'), 'b1', 'b2')], { bond, ...bare } = d; return { ...bare, ...(l.length === 4 && { bond: l }) } as DimE;
+    }
+  }
   // Góc giữa hai đường cần đủ bốn đầu
   const lines = pins.some(p => isLine(p.s)); let left = keep; if (lines) { if (keep.length < 4) left = []; else { const o = (s: Slot) => pins.find(p => p.s === s)!.at; LINE_WAS.set(d, [[o('a1'), o('a2')], [o('b1'), o('b2')]]); } }
   const still = (s: Slot) => { const q = slotAt(d, s); return isLine(s) ? near(pins.find(p => p.s === s)!.at, to[s]!) : !q || near(q, to[s]!); }, same = left.every(p => still(p.s)) && (r === undefined || Math.abs(r - radiusOf(d)) <= tol(pt(r, 0)));
@@ -265,7 +274,7 @@ export function rebondDims(from: readonly Entity[], to: Entity[], get?: Get, ids
 /** Gắn kích thước id vào hình nếu DIMASSOC = 2. */
 export function tieDim(doc: Doc, id: number, on?: [Pt, Pt]): void { if (doc.dimAssoc < 2) return; const d = doc.get(id); if (!isDimE(d)) return; const bond = attach(doc, d, on); if (bond.length) doc.replace(id, { ...d, bond }); }
 /** Đường kích thước thẳng được nhớ bằng chân đường gióng thứ hai, như file ghi ra: sửa trước và sau khi lưu cho cùng kết quả. */
-export const addDim = (doc: Doc, d: DimS, on?: [Pt, Pt]): number => doc.run(() => { const id = doc.add(d.kind === 'linear' || d.kind === 'aligned' ? { ...d, p3: dimGeo(d).def } : d); tieDim(doc, id, on); return id; });
+export const addDim = (doc: Doc, d: DimS, on?: [Pt, Pt]): number => doc.run(() => { const id = doc.add(d.kind === 'linear' || d.kind === 'aligned' ? { ...d, p3: dimGeo(d).def } : roundSeat(d)); tieDim(doc, id, on); return id; });
 /** Đối tượng khác với pin sang bản có id mới. */
 export const pinIds = (p: Pin) => [p.id, p.id2, p.vp].filter((i): i is number => i !== undefined);
 /** Khoảng góc và đoạn dùng khi ghi file. */

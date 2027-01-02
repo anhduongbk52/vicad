@@ -1,6 +1,6 @@
 /** Ghép vùng kín: hợp, giao, trừ. */
-import { Box, Pt, add, ang, boxOf, bulgePrim, cross, dist, dot, inBox, intersect, mul, norm, overlap, perp, primAt, primTangent, pt, same, sub } from './geom';
-import { PolyS, Shape, Vtx, area, isClosed, prims } from './entities';
+import { Box, Pt, add, ang, TAU, boxOf, bulgePrim, cross, dist, dot, ellAt, inBox, intersect, len, mul, norm, overlap, perp, primAt, primTangent, pt, same, sub, unit } from './geom';
+import { EllipseS, PolyS, Shape, Vtx, area, isClosed, prims } from './entities';
 import { crosses } from './offset';
 import { flatten, inside, most, twins } from './hatch';
 import { buildRegions, loopsAt, pbox, regionAt } from './region';
@@ -22,6 +22,34 @@ export function arced(e: Shape): Shape {
   if (e.type !== 'ellipse' && e.type !== 'spline') return e; const ps = prims(e), closed = isClosed(e), v: Vtx[] = [], n = Math.max(8, Math.ceil(96 / ps.length)); let end = primAt(ps[0], 0);
   for (const p of ps) for (let i = 0; i < n; i++) { const a = primAt(p, i / n), m = primAt(p, (i + 0.5) / n), b = primAt(p, (i + 1) / n), u = sub(m, a), w = sub(b, m); end = b; if (dist(a, b) < 1e-9) continue; v.push({ x: a.x, y: a.y, b: Math.tan(Math.atan2(cross(u, w), dot(u, w)) / 2) }); }
   if (!closed) v.push({ x: end.x, y: end.y, b: 0 }); return { type: 'poly', closed, v };
+}
+/** Ngược lại với arced: tìm trong đa tuyến những dãy cung nhỏ vốn là elip và trả về các đoạn elip [vị trí đỉnh đầu, số đoạn, hình]. Cung tròn và đường cong khác để nguyên. */
+export function ellipsesIn(e: PolyS): [number, number, EllipseS][] {
+  const v = e.v, N = v.length, n = e.closed ? N : N - 1, P = (i: number) => v[((i % N) + N) % N], out: [number, number, EllipseS][] = [], used = new Set<number>();
+  if (n < 8) return out;
+  const bent = (i: number) => (e.closed || (i >= 0 && i < n)) && P(i).b !== 0 && !used.has(((i % N) + N) % N);
+  // Các điểm cách đều theo tham số của elip thì hiệu bậc hai luôn tỉ lệ với khoảng cách tới tâm
+  const rate = (i: number) => { const g = sub(P(i + 1), P(i)), k = sub(sub(add(P(i + 2), P(i)), mul(P(i + 1), 2)), sub(add(P(i + 1), P(i - 1)), mul(P(i), 2))), q = dot(k, g) / dot(g, g); return { q, off: dist(k, mul(g, q)) / len(g) }; };
+  for (let s = 0; s < n; s++) {
+    if (![0, 1, 2].every(k => bent(s + k))) continue;
+    const r0 = rate(s + 1), same = (i: number) => { const r = rate(i); return r.off < 1e-7 && Math.abs(r.q - r0.q) < 1e-7; };
+    if (!(r0.q < -1e-6 && r0.q > -5.5e-3) || r0.off > 1e-7) continue;
+    let i = s, m = 3; while (m < n && bent(i + m) && same(i + m - 1)) m++;
+    if (e.closed && s === 0) while (m < n && bent(i - 1) && same(i)) { i--; m++; }
+    if (m < 4) continue;
+    const step = Math.acos(1 + r0.q / 2), mk = 1 + (m >> 1), D = sub(add(P(i + mk + 1), P(i + mk - 1)), mul(P(i + mk), 2)), c = sub(P(i + mk), mul(D, 1 / r0.q)), A = sub(P(i), c), t1 = step * mk, B = mul(sub(sub(P(i + mk), c), mul(A, Math.cos(t1))), 1 / Math.sin(t1));
+    if (Math.abs(Math.sin(t1)) < 1e-3) continue;
+    const tau = Math.atan2(2 * dot(A, B), dot(A, A) - dot(B, B)) / 2, at = (t: number) => add(mul(A, Math.cos(t)), mul(B, Math.sin(t))), mj = at(tau), mn = at(tau + Math.PI / 2), ratio = len(mn) / len(mj);
+    if (!(ratio > 1e-6 && ratio < 1 - 1e-6)) continue;
+    const g = cross(mj, mn) > 0 ? 1 : -1, u = unit(mj), w = perp(u), par = (p: Pt) => { const q = sub(p, c); return Math.atan2(dot(q, w) / ratio, dot(q, u)); }, near = (p: Pt) => { const q = ellAt({ c, mj, ratio }, par(p)); return dist(p, q) < 1e-3 * len(mj); };
+    // Hai đầu có thể là mẩu cung bị cắt dở
+    if (m < n && bent(i - 1) && near(P(i - 1)) && dist(P(i - 1), P(i)) < 1.05 * dist(P(i), P(i + 1))) { i--; m++; }
+    if (m < n && bent(i + m) && near(P(i + m + 1)) && dist(P(i + m), P(i + m + 1)) < 1.05 * dist(P(i + m - 1), P(i + m))) m++;
+    const full = m === n && e.closed && Math.abs(m * step - TAU) < 1e-3, a = norm(par(P(i))), b = norm(par(P(i + m)));
+    for (let k = 0; k < m; k++) used.add((((i + k) % N) + N) % N);
+    out.push([((i % N) + N) % N, m, { type: 'ellipse', c, mj, ratio, a0: full ? 0 : g > 0 ? a : b, a1: full ? TAU : g > 0 ? b : a }]);
+  }
+  return out;
 }
 const turns = (v: Pt[], q: Pt) => v.reduce((n, a, i) => { const b = v[(i + 1) % v.length]; return a.y > q.y === b.y > q.y || q.x >= ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x ? n : n + (b.y > a.y ? 1 : -1); }, 0);
 const nets = new WeakMap<Shape, number | null>();

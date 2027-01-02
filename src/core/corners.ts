@@ -141,8 +141,9 @@ const ends = (e: Shape) => { const p = prims(e)[0]; return [primAt(p, 0), primAt
 export function bridge(es: Shape[]): Shape | null {
   if (es.length < 2) return null;
   if (es.every((e): e is LineS => e.type === 'line')) {
-    const u = unit(sub(es[0].b, es[0].a)), o = es[0].a, ps = es.flatMap(e => [e.a, e.b]), size = Math.max(...ps.map(p => dist(p, o)));
-    if (ps.some(p => Math.abs(cross(u, sub(p, o))) > Math.max(1e-6, size * 1e-9))) return null;
+    // Lấy hướng theo đoạn dài nhất: đoạn ngắn có tọa độ làm tròn thì hướng lệch
+    const k = es.reduce((m, e) => (dist(e.a, e.b) > dist(m.a, m.b) ? e : m)), g = dot(sub(k.b, k.a), sub(es[0].b, es[0].a)) < 0 ? -1 : 1, u = unit(mul(sub(k.b, k.a), g)), o = k.a, ps = es.flatMap(e => [e.a, e.b]), size = Math.max(...ps.map(p => dist(p, o)));
+    if (ps.some(p => Math.abs(cross(u, sub(p, o))) > Math.max(2e-6, size * 1e-9))) return null;
     const s = ps.map(p => ({ p, s: dot(sub(p, o), u) })).sort((a, b) => a.s - b.s); return { ...es[0], a: s[0].p, b: s[s.length - 1].p };
   }
   if (es.every((e): e is ArcS => e.type === 'arc')) {

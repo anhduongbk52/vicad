@@ -550,6 +550,7 @@ function extents() {
   const l = h.doc.space ? h.doc.layout : undefined, b = boundsOf([...h.doc.visible(), ...(behind()?.visible() ?? [])]), s = l && sheetOf(l);
   nav(r => view.fit(s ? boxOf([pt(s.x0, s.y0), pt(s.x1, s.y1), ...(b ? [pt(b.x0, b.y0), pt(b.x1, b.y1)] : [])]) : b ?? { x0: 0, y0: 0, x1: 210, y1: 148 }, s ? 0.94 : 0.9, r)); track(); draw(true);
 }
+h.ortho = () => set.ortho;
 h.view = { extents, keep: keepCam, box: () => (h.doc.port && !h.doc.port.lock ? vpSees(h.doc.port) : view.box), window: (a, b) => { nav(r => view.frame(a, b, r)); draw(true); }, cam: () => { const e = h.doc.port; return e ? { c: e.vc, h: e.h / e.k, k: e.w / e.h, ...(e.tw && { tw: e.tw }) } : h.doc.tab ? undefined : view.cam; }, look: c => { nav(r => { view.remember(); view.look(c, r); }); track(); draw(true); }, previous: () => { nav(() => view.previous()); draw(true); }, pan: d => { nav(() => { view.remember(); view.ox += d.x * view.scale; view.oy -= d.y * view.scale; }); draw(true); } };
 
 // ---------- Dòng lệnh ----------
