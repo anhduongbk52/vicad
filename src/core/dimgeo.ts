@@ -177,6 +177,14 @@ export function placed(d: DimS, q: Pt): DimS {
   const ends = (x: DimS) => [d.p1, d.p2].map(p => dot(p, u) + (Math.abs(on) < 1e-9 ? 0 : (dot(sub(x.p3, p), n) * dot(o, u)) / on)).sort((a, c) => a - c), [l0, h0] = ends(d), [lo, hi] = ends(e), near = (b.x1 - b.x0) / 2 + Math.abs(s.gap) * k, w = near + s.asz * k;
   const to = t > h0 ? Math.max(t, hi + w) : t < l0 ? Math.min(t, lo - w) : t > hi + near ? hi - w : t < lo - near ? lo + w : t; return to === t ? e : seated(d, add(q, mul(u, to - t)));
 }
+/** Bán kính gập: dời chữ tới q thì cả kích thước xoay về phía q, chỗ gập xoay theo; chữ đè chỗ gập hoặc mũi tên thì bị đẩy vào giữa hai chỗ đó, như AutoCAD. */
+export function swung(d: DimS, q: Pt): DimS {
+  const g = d.x?.jog, o = d.p1; if (!g || dist(q, o) < 1e-9) return { ...d, p3: q };
+  const { s, k } = styleOf(d), turn = s.jog ? (s.jog * Math.PI) / 180 : Math.PI / 4, r = dist(o, d.p2), was = unit(sub(d.p2, o)), u = unit(sub(q, o)), n = perp(u), old = jogPts(d, turn), v = sub(g.c, o), side = r > dot(v, u) ? 1 : -1, p = dot(v, n) / 2;
+  const at = (old ? dot(sub(old.q, o), was) : 0) * Math.max(0, dot(was, u)), e: DimS = { ...d, p2: add(o, mul(u, r)), p3: q, x: { ...d.x, jog: { c: g.c, j: add(o, add(mul(u, at + (side * Math.abs(p)) / Math.tan(turn)), mul(n, p))) } } };
+  const b = textBox(dimGeo(e).text), near = (b.x1 - b.x0) / 2 + Math.abs(s.gap) * k, w = near + s.asz * k, t = dot(sub(q, o), u), a = at + w, z = r - w; if (side < 0 || (a > z ? t > at + near && t <= r + near : t >= at - near && t <= r + near)) return e;
+  return { ...e, p3: add(o, mul(u, a > z ? (at + r - s.asz * k) / 2 : t > r ? z : a)) };
+}
 /** Ngược lại với seated: điểm trên đường kích thước ứng với chữ dời tay; chữ nằm chỗ khác thì là chính tâm chữ. */
 export function seat(d: DimS): Pt {
   const p = d.tp ?? dimGeo(d).at; if (!d.tp || !rides(d)) return p;

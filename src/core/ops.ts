@@ -10,7 +10,7 @@ import { explodeInsert, insertMat } from './blocks';
 import { leadGrips, leadParts, mapLead, moveLeadGrip, stretchLead } from './leader';
 import { mapVp, moveVpGrip, vpGrips } from './vport';
 import { mapX } from './dimx';
-import { placed, seat } from './dimgeo';
+import { placed, swung, seat } from './dimgeo';
 import { SplineS, bezOf, cutSpline, fitSpline, joinBez, mkSpline, movePoint, zSide } from './spline';
 import { dimArc, FAR, uTol, xline, edges, Entity, Shape, HatchS, PolyS, Vtx, EllipseS, ArcS, LineS, prims, nearest, isClosed, line, textBox, dimGeo, arcShape, bbox, readable, DimS, angLines, rays, inWindow, dimFoot } from './entities';
 
@@ -456,8 +456,11 @@ function ordFlat(rot: number, was: number): { hx?: number } {
   return { hx: Math.min(a, TAU - a) < 1e-9 ? undefined : a };
 }
 /** Chân đường gióng thứ nhất trên đường kích thước: nằm trong khung kéo giãn thì cả đường đi theo, như AutoCAD. */
-/** Số đo góc: điểm giữ đường cung nằm ở một phần ba cung, như AutoCAD; dời đỉnh thì bán kính mới tính từ điểm này. */
-export const third = (d: DimS): DimS => { if (d.kind !== 'angular' || d.arc || !d.p4) return d; const a = dimArc(d); return { ...d, p3: polar(a.c, a.r, a.a0 + a.sw / 3) }; };
+/** Số đo góc: điểm giữ đường cung nằm ở một phần ba cung, chữ dời về nửa đầu cung thì ở hai phần ba cho khỏi đè, như AutoCAD; dời đỉnh thì bán kính mới tính từ điểm này. */
+export const third = (d: DimS): DimS => { if (d.kind !== 'angular' || d.arc || !d.p4) return d; const a = dimArc(d), q = d.tp && norm(ang(sub(d.tp, a.c)) - a.a0 - a.sw / 2); return { ...d, p3: polar(a.c, a.r, a.a0 + (a.sw * (q !== undefined && q > Math.PI ? 2 : 1)) / 3) }; };
+const lineDir = (e: DimS) => (e.kind === 'linear' ? polar(pt(0, 0), 1, e.rot) : unit(sub(e.p2, e.p1)));
+/** Đường gióng nghiêng của kích thước song song: điểm đo đổi thì góc nghiêng giữ nguyên so với đường kích thước, như AutoCAD. */
+const lean = (was: DimS, e: DimS): DimS => (e.kind !== 'aligned' || e.ob === undefined || dist(e.p1, e.p2) < 1e-9 || dist(was.p1, was.p2) < 1e-9 ? e : { ...e, ob: e.ob + ang(sub(e.p2, e.p1)) - ang(sub(was.p2, was.p1)) });
 /** Kéo giãn kích thước theo các điểm đo nằm trong khung; quy tắc đo từ AutoCAD. */
 function stretchDim(e: DimS, has: (p: Pt) => boolean, d: Pt): DimS {
   const mv = (p: Pt) => (has(p) ? add(p, d) : p), a = has(e.p1), b = has(e.p2);
@@ -472,13 +475,13 @@ function stretchDim(e: DimS, has: (p: Pt) => boolean, d: Pt): DimS {
   const t = has(e.tp ?? dimGeo(e).at);
   if (e.kind === 'ordinate') { const p2 = b || t ? add(e.p2, d) : e.p2; return { ...e, p1: mv(e.p1), p2, p3: p2, ...(e.p4 && { p4: mv(e.p4) }), ...(e.tp && { tp: p2 === e.p2 ? e.tp : add(e.tp, d) }) }; }
   if (e.kind === 'angular') {
-    const l = angLines(e), ps = l ?? [e.p1, e.p2, ...(e.p4 ? [e.p4] : [])], p3 = mv(e.p3); let out: DimS = { ...e, p1: mv(e.p1), p2: mv(e.p2), p3, ...(e.p4 && { p4: mv(e.p4) }) };
+    const l = angLines(e), ps = l ?? [e.p1, e.p2, ...(e.p4 ? [e.p4] : [])], p3 = mv(e.p3); let out: DimS = l ? { ...e, p3 } : { ...e, p1: mv(e.p1), p2: mv(e.p2), p3, ...(e.p4 && { p4: mv(e.p4) }) }; // góc hai đường: chỉ hai đường mới là điểm đo, p1 p2 p4 suy từ chúng
     if (l && l.some(has)) { const n = l.map(mv) as NonNullable<DimS['ln']>, c = intersect({ k: 's', a: n[0], b: n[1] }, { k: 's', a: n[2], b: n[3] }, true, true)[0], r = c && rays(c, [n[0], n[1]], [n[2], n[3]], p3); if (r) out = { ...e, p1: r[0], p2: r[1], p3, p4: c, ln: n }; }
-    if (ps.some(has) || has(e.p3)) out = third(out);
+    if (ps.some(has) || has(e.p3)) out = { ...out, p3: ps.every(has) ? add(e.p3, d) : third({ ...out, tp: undefined }).p3 }; // dời cả góc thì đi nguyên khối, còn lại luôn về một phần ba, dù chữ ở đâu
     if (!e.tp) return out; if (ps.every(has) || has(e.p3)) return { ...out, tp: add(e.tp, d) }; if (!ps.some(has)) return out; const { tp, ta, ...g } = out; return g; // góc đổi thì chữ dời tay về chỗ mặc định
   }
-  const line = has(dimFoot(e, e.p1)) || has(dimFoot(e, e.p2)), out: DimS = { ...e, p1: mv(e.p1), p2: mv(e.p2) };
-  if (line) return { ...out, p3: add(e.p3, d), ...(e.tp && { tp: add(e.tp, d) }) }; if (t) return { ...(e.tp && dist(seat(e), e.tp) < 1e-9 ? moveDimText(e, add(e.tp, d)) : placed(e, add(e.tp ? seat(e) : dimGeo(e).at, d))), p1: out.p1, p2: out.p2 }; // chữ ở chỗ mặc định: điểm giữ là tâm chữ, đường kích thước về đúng điểm đó
+  const foot = dimFoot(e, e.p2), line = has(foot) || has(sub(foot, mul(lineDir(e), dot(sub(e.p2, e.p1), lineDir(e))))), out = lean(e, { ...e, p1: mv(e.p1), p2: mv(e.p2), ...(e.kind === 'aligned' && !e.tp && !has(foot) && !t && { p3: foot }) }); // AutoCAD giữ đường kích thước qua chân gióng thứ hai cũ
+  if (line) return { ...out, p3: add(e.kind === 'aligned' && !e.tp ? foot : e.p3, d), ...(e.tp && { tp: add(e.tp, d) }) }; if (t) return { ...(e.tp && dist(seat(e), e.tp) < 1e-9 ? moveDimText(e, add(e.tp, d)) : placed(e, add(e.tp ? seat(e) : dimGeo(e).at, d))), p1: out.p1, p2: out.p2, ...(out.ob !== undefined && { ob: out.ob }) }; // chữ ở chỗ mặc định: điểm giữ là tâm chữ, đường kích thước về đúng điểm đó
   // Chữ dời tay đứng yên: đường kích thước xoay theo điểm đo nhưng vẫn cách chữ như cũ
   return e.tp && e.kind === 'aligned' && (e.ov?.tmove ?? e.ds?.tmove ?? 0) < 1 && (a || b) && dist(out.p1, out.p2) > 1e-9 ? { ...out, p3: sub(e.tp, mul(dimPerp(out), dot(sub(e.tp, e.p3), dimPerp(e)))) } : out;
 }
@@ -567,6 +570,8 @@ export function moveDimText(e: DimS, p: Pt): DimS {
   if (e.kind === 'angular') { const r = dist(e.p4!, e.p3) + dist(e.p4!, p) - dist(e.p4!, at); return r > 1e-9 ? { ...e, tp: p, p3: add(e.p4!, mul(unit(sub(e.p3, e.p4!)), r)) } : { ...e, tp: p }; }
   const n = dimPerp(e); return { ...e, tp: p, p3: add(e.p3, mul(n, dot(sub(p, at), n))) };
 }
+/** Kéo điểm nắm của chữ: đường kích thước đi theo, chữ đè đầu đường kích thước thì được đẩy ra. */
+const dragText = (e: DimS, p: Pt): DimS => { const m = moveDimText(e, p), q = seat(m), t = placed(e, q); return dist(seat(t), q) < 1e-9 ? m : t; };
 /** Điểm nắm. edge: điểm giữa cạnh, theo hướng và chiều dài cạnh; hub: tâm để dời cả hình. */
 export interface Grip extends Pt { edge?: Pt; hub?: true }
 /** Hình có nhiều cạnh hơn mức này thì chỉ còn điểm nắm ở đỉnh (hatch: chỉ ở tâm). */
@@ -639,7 +644,7 @@ export function moveGrip(e: Shape, i: number, p: Pt): Shape {
     case 'viewport': return moveVpGrip(e, i, p);
     case 'spline': return movePoint(e, i, p);
     case 'insert': return i && e.def.tab ? moveTabGrip(e, i, p) : transform(e, translate(sub(p, e.p)));
-    case 'dim': return freeText(e) && i === (e.p4 ? 4 : 3) ? moveDimText(e, p) : { ...e, [['p1', 'p2', 'p3', 'p4'][i]]: p, ...(i === 2 && e.tp && { tp: dimFollow(e, p) }) };
+    case 'dim': return freeText(e) && i === (e.p4 ? 4 : 3) ? dragText(e, p) : e.x?.jog && i === 2 ? swung(e, p) : lean(e, { ...e, [['p1', 'p2', 'p3', 'p4'][i]]: p, ...(i === 2 && e.tp && { tp: dimFollow(e, p) }) });
     default: return { ...e, p };
   }
 }

@@ -19,7 +19,7 @@ import { SNAP_NAMES } from './snap';
 import { LWEIGHTS, nearLw } from './doc';
 import type { Doc, Group } from './doc';
 import { addDim } from './dimbond';
-import { placed } from './dimgeo';
+import { placed, swung } from './dimgeo';
 import * as O from './ops';
 import type { Cmd, Command } from './runner';
 import { Runner, parseNum } from './runner';
@@ -300,7 +300,7 @@ const home = <T extends DimS>(e: T): T => { const { tp, ta, ...g } = e; return g
 function* cDimTedit(h: Runner): Cmd {
   const one = h.sel.size === 1 ? h.doc.get([...h.sel][0]) : undefined, a = one ? { e: one } : yield* pickOne(h, tr('Chọn kích thước')); if (!a || typeof a === 'string') return;
   const e = a.e; if (!isDim(e) || e.kind === 'ordinate') return err(tr('Hãy chọn một kích thước.'));
-  const put = (q: Pt) => (e.kind === 'radius' || e.kind === 'diameter' ? O.moveDimText(e, q) : placed(e, q));
+  const put = (q: Pt) => (e.kind === 'radius' || e.kind === 'diameter' ? (e.x?.jog ? swung(e, q) : O.moveDimText(e, q)) : O.third(placed(e, q)));
   const q = yield* askPt(tr('Vị trí mới của chữ'), { noSnap: true, opts: { L: tr('Trái'), R: tr('Phải'), C: tr('Giữa'), H: tr('Về chỗ cũ'), A: tr('Góc') }, preview: q => [put(q)] }); if (!q) return;
   if (isPt(q)) { h.doc.replace(e.id, put(q)); return; }
   if (!('opt' in q)) return;

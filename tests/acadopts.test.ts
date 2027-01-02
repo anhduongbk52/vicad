@@ -5,9 +5,10 @@ import { Runner } from '../src/core/runner';
 import { COMMANDS } from '../src/core/commands';
 import { Scr } from '../src/core/scr';
 import { readDxf, writeDxf } from '../src/core/dxf';
-import { type CircleS, type DimS, type Entity, type InsertS, type LineS, type PolyS, type TextS, bbox, dimGeo, dimValue, textBox } from '../src/core/entities';
+import { type CircleS, type DimS, type Entity, type InsertS, type LineS, type PolyS, type TextS, bbox, dimFoot, dimGeo, dimValue, textBox } from '../src/core/entities';
 import { jogPts } from '../src/core/dimx';
 import { seat } from '../src/core/dimgeo';
+import { grips, moveGrip, stretch } from '../src/core/ops';
 import { trueArea } from '../src/core/true3';
 import type { Pt } from '../src/core/geom';
 
@@ -132,5 +133,33 @@ describe('lỗi cũ sau bản 0.1.11', () => {
     for (const a of [0, 1]) for (const box of ['-5,-5|70,50', '26,16|34,24']) expect(at(a, box, R), box).toBe('7,4,67,44');
     expect(at(0, '35,20|90,60', ...P2)).toBe('7,4,87,54'); expect(at(0, '55,25|90,60', ...P2)).toBe('0,0,80,50'); expect(at(1, '55,25|90,60', ...P2)).toBe('0,0,87,54'); expect(at(1, '35,20|90,60', ...P2)).toBe('0,0,87,54');
     expect(trueArea(go(0, 'RECTANG|0,0|20,20') as never)).toBeCloseTo(400, 3); expect(trueArea(go(1, 'RECTANG|0,0|20,20') as never)).toBeCloseTo(600, 3);
+  });
+});
+
+describe('chữ và đường gióng của kích thước, đợt 13', () => {
+  const H = 'DIMLINEAR|20,10|80,25|H|50,60', P = 'DIMALIGNED|10,10|80,40|50,60', def = (d: Doc) => dimFoot(dim(d), dim(d).p2);
+  it('STRETCH kích thước song song: đường gióng nghiêng giữ góc với đường kích thước, đường kích thước qua chân gióng cũ', () => {
+    near(def(run(P, 'DIMEDIT|O|ALL||60', 'STRETCH|C|5,5|15,15||0,0|7,4')), 106.256, 84.093); near(def(run(P, 'DIMEDIT|O|ALL||60', 'STRETCH|C|75,35|85,45||0,0|-5,9')), 83.957, 70.91);
+    near(def(run(P, 'DIMEDIT|O|ALL||60', 'STRETCH|C|75,35|110,85||0,0|7,4')), 111.367, 87.289);
+    // Chân gióng thứ nhất tính từ chân thứ hai lùi về đúng số đo
+    near(def(run(H, 'DIMEDIT|O|ALL||30', 'STRETCH|C|90,50|110,70||0,0|7,4')), 140.622, 60); near(def(run(H, 'DIMEDIT|O|ALL||60', 'STRETCH|C|40,55|60,70||0,0|7,4')), 102.517, 64);
+  });
+  it('DIMTEDIT bán kính gập: xoay theo chữ, chữ đè chỗ gập hoặc mũi tên thì bị đẩy vào giữa', () => {
+    const at = (jog: string, q: string) => dim(edit(run('CIRCLE|0,0|30', `DIMJOGGED|30,0|-20,-10|20,4|${jog}`), 'DIMTEDIT', q));
+    for (const [jog, q, x, y] of [['15,0', '22,3', 22, 3], ['15,0', '9,0', 9, 0], ['15,0', '33,0', 33, 0], ['30,10', '18,6', 26.627, 8.876], ['30,10', '28,0', 27.898, 0], ['30,10', '33,0', 33, 0], ['15,0', '5,-25', 5, -25]] as const) { const d = at(jog, q); near(d.p3, x, y); expect(Math.abs(d.p2.x * y - d.p2.y * x), q).toBeLessThan(0.5); }
+    const d = at('15,0', '40,25'), g = jogPts(d, Math.PI / 4)!; expect(Math.hypot(d.p3.x, d.p3.y)).toBeLessThan(25); expect(Math.hypot(g.q.x, g.q.y)).toBeCloseTo(11.01, 1); // chỗ gập vẫn liền với đường kích thước
+  });
+  it('kích thước góc: điểm giữ cung tránh nửa cung có chữ, file ghi điểm đó', () => {
+    const N = 'DIMANGULAR||10,10|80,10|60,60|60,30', p = (q: string) => { const d = edit(run(N), 'DIMTEDIT', q), m = dim(again(d)); near(m.p3, dim(d).p3.x, dim(d).p3.y); return Math.atan2(m.p3.y - 10, m.p3.x - 10) * 180 / Math.PI; };
+    expect(p('40,45')).toBeCloseTo(15, 3); expect(p('60,20')).toBeCloseTo(30, 3);
+    const e = dim(edit(run(N), 'DIMTEDIT', '60,20')), w = stretch(e, { x0: 55, y0: 55, x1: 65, y1: 65 }, { x: -10, y: 0 }) as DimS, a = (q: Pt) => Math.atan2(q.y - 10, q.x - 10); expect(w.tp).toBeUndefined(); expect(a(w.p3)).toBeCloseTo(a(w.p2) / 3, 6); near((stretch(e, { x0: 0, y0: 0, x1: 90, y1: 90 }, { x: 5, y: 7 }) as DimS).p3, e.p3.x + 5, e.p3.y + 7); // kéo giãn: chữ về chỗ mặc định, điểm giữ về một phần ba
+  });
+  it('STRETCH góc hai đường mà không đường nào trong khung: số đo giữ nguyên', () => {
+    const d = run('LINE|65.97,52.25|33.2233,29.2793|', 'LINE|65.97,52.25|105.8405,49.0334|', 'DIMANGULAR|37.3166,32.1507|100.8566,49.4354|52.7983,64.5181'), e = dim(edit(d, 'DIMTEDIT', '68.0321,34.5396')), v = dimValue(e);
+    expect(v).toBeCloseTo(140.34, 2); expect(dimValue(stretch(e, { x0: -60, y0: 56.17, x1: 160, y1: 120 }, { x: 4.07, y: 4.36 }) as DimS)).toBeCloseTo(v, 6);
+  });
+  it('kéo điểm nắm của chữ: chữ đè đầu đường kích thước thì bị đẩy ra như DIMTEDIT', () => {
+    const d = dim(run(H)), i = grips(d).length - 1, c = grips(d)[i];
+    near(seat(moveGrip(d, i, { x: 82, y: c.y }) as DimS), 84.9, 60, 0.1); near((moveGrip(d, i, { x: 40, y: c.y }) as DimS).tp!, 40, c.y); near(seat(moveGrip(d, i, { x: 90, y: c.y + 5 }) as DimS), 90, 65, 0.05);
   });
 });
